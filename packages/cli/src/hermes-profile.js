@@ -87,6 +87,18 @@ function callFrameFor(frame, bundleUrl) {
   };
 }
 
+/**
+ * Hermes has one sampling profiler per process, shared by everything in the app. A profile with no
+ * samples has two usual causes: nothing ran, or something else in the app reset or collected the
+ * sampler while this recording was open (each dump empties Hermes' buffer). The second looks the same
+ * from here and is easy to miss, so the message names it.
+ */
+export const EMPTY_PROFILE_MESSAGE =
+  'The app returned a profile with no samples. Hermes has one sampling profiler per app, so either nothing ran ' +
+  '(record for longer, keep the app in the foreground) or something else in the app drove that profiler during ' +
+  'the recording and reset or collected its samples — for example an error-monitoring SDK with JS profiling on ' +
+  "(such as Sentry's profilesSampleRate) or another profiling library. Turn that off in the build you record, then record again.";
+
 /** Convert a parsed Hermes Tracery profile into the CDP profile shape `cpuProfileToTraceEvents` takes. */
 export function traceryToCpuProfile(raw, { bundleUrl = '' } = {}) {
   const stackFrames = raw.stackFrames && typeof raw.stackFrames === 'object' ? raw.stackFrames : null;
@@ -95,7 +107,7 @@ export function traceryToCpuProfile(raw, { bundleUrl = '' } = {}) {
     throw new Error('The app returned a profile with no stackFrames or samples. This is not a Hermes sampling profile.');
   }
   if (rawSamples.length === 0) {
-    throw new Error('The app returned a profile with no samples. The sampling profiler was enabled but nothing ran — record for longer, or make sure the app is in the foreground.');
+    throw new Error(EMPTY_PROFILE_MESSAGE);
   }
 
   // Every thread shares the frame tree, so the whole table is carried over and
