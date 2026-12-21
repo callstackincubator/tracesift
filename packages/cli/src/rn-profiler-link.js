@@ -269,7 +269,7 @@ export function noAppConnectedMessage(metroFailure, port = DEFAULT_PROFILER_PORT
   if (platform === 'nitro') {
     return 'No NitroUI app connected.\n'
       + `  Nothing dialled in on port ${port}. NitroUI has no Metro or inspector, so profiling goes through the in-app link in both debug and release builds. `
-      + 'Add @callstack/tracesift-profiler-nitro to the app, build it with TracesiftProfilingEnabled set in its Info.plist (`tracesift profile build --platform nitro` does both), then launch it and keep it in the foreground.';
+      + 'Add @callstack/tracesift-profiler-nitro to the app and launch it in the foreground. Debug runs (`nitro-ui ios` with the dev server) start the link automatically; for Release use `tracesift profile build --platform nitro`. The link stays off if Info.plist sets TracesiftProfilingEnabled to false.';
   }
   return 'No React Native app connected.\n'
     + `  Debug build over Metro: ${metroFailure}\n`

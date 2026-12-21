@@ -327,14 +327,33 @@ void TracesiftProfilerStart(void) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     NSDictionary *info = NSBundle.mainBundle.infoDictionary;
-    id enabled = info[kEnabledKey];
-    if (![enabled respondsToSelector:@selector(boolValue)] || ![enabled boolValue]) return;
+    // Rules, first match wins: Info.plist false opts out; the launch argument / user default turns it on;
+    // Info.plist true (Release via `tracesift profile build`); a Debug run (no embedded bundle, dev server passed).
+    id plistFlag = info[kEnabledKey];
+    BOOL plistHasFlag = [plistFlag respondsToSelector:@selector(boolValue)];
+    if (plistHasFlag && ![plistFlag boolValue]) {
+      NSLog(@"[TracesiftProfiler] profiling off: %@ = false in Info.plist", kEnabledKey);
+      return;
+    }
+    NSString *reason = nil;
+    id argument = [NSUserDefaults.standardUserDefaults objectForKey:kEnabledKey];
+    if ([argument respondsToSelector:@selector(boolValue)] && [argument boolValue]) {
+      reason = @"the TracesiftProfilingEnabled launch argument";
+    } else if (plistHasFlag) {
+      reason = @"TracesiftProfilingEnabled in Info.plist";
+    } else {
+      NSURL *embedded = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"main.hbc"];
+      if (![NSFileManager.defaultManager fileExistsAtPath:embedded.path] && DevServerOrigin() != nil) {
+        reason = @"a Debug run (no embedded main.hbc, NitroUIDevServerURL set)";
+      }
+    }
+    if (reason == nil) return;
     id portValue = info[kPortKey];
     int port = [portValue respondsToSelector:@selector(intValue)] ? [portValue intValue] : kDefaultPort;
     if (port <= 0 || port > 65535) port = kDefaultPort;
     id transport = info[kTransportKey];
     BOOL listen = [transport isKindOfClass:NSString.class] && [transport isEqualToString:@"listen"];
-    NSLog(@"[TracesiftProfiler] profiling enabled; %@ on port %d", listen ? @"serving the tracesift CLI" : @"dialling the tracesift CLI", port);
+    NSLog(@"[TracesiftProfiler] profiling enabled by %@; %@ on port %d", reason, listen ? @"serving the tracesift CLI" : @"dialling the tracesift CLI", port);
     sLinked.store(true);
     [TracesiftProfilerLink startWithPort:port listen:listen];
   });

@@ -30,9 +30,27 @@ npx tracesift record stop
 
 The module starts itself at launch through NitroUI's `nitroUI.ios.appInitializer`; there is nothing to import.
 
+## Debug
+
+No setup: start the dev server, run the app, record.
+
+```bash
+bun run start
+bun run ios                                  # nitro-ui ios
+npx tracesift record start --platform nitro
+npx tracesift record stop
+```
+
 ## The gate
 
-The link is **off unless the build is armed**: the Info.plist key `TracesiftProfilingEnabled` must be `true` (the same key as the React Native package). `profile build` sets it in the built app only. An unarmed app opens no socket.
+The link starts when, checked in this order (first match wins):
+
+1. Info.plist `TracesiftProfilingEnabled = false` → **off** (opt-out always wins).
+2. Launch argument `-TracesiftProfilingEnabled YES` → on (e.g. `xcrun simctl launch <udid> <bundle-id> -TracesiftProfilingEnabled YES`; no re-sign needed).
+3. Info.plist `TracesiftProfilingEnabled = true` → on. `profile build` sets it in the built Release app only.
+4. A Debug run → on: no embedded `main.hbc` and `-NitroUIDevServerURL` set, which `nitro-ui ios` passes in Debug only.
+
+A plain Release build (`nitro-ui ios --release`) has none of these and opens no socket. The log line `[TracesiftProfiler] profiling enabled by …` names the rule.
 
 ## Symbolication
 
