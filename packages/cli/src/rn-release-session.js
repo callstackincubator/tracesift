@@ -28,9 +28,16 @@ const GRADLE_SOURCE_MAP_PATHS = [
   'main.jsbundle.map',
 ];
 
+/** Where `profile build --platform nitro` leaves a NitroUI release build's map, and where NitroUI's own
+ * Xcode phase writes it for a build made another way is under DERIVED_FILE_DIR, which has no fixed path. */
+const NITRO_SOURCE_MAP_PATHS = [
+  '.nitro/tracesift/main.hbc.map',
+];
+
 /** Load the source map for the bundle the app reported. */
-export async function loadReleaseSourceMap({ bundleUrl, platform, sourceMapPath, cwd = process.cwd() }) {
+export async function loadReleaseSourceMap({ bundleUrl, platform, framework, sourceMapPath, cwd = process.cwd() }) {
   const warnings = [];
+  if (framework === 'nitro') return loadNitroSourceMap({ bundleUrl, sourceMapPath, cwd });
   // An app built for both platforms has both maps on disk. Hermes positions
   // differ per platform, so the other platform's map would symbolicate every
   // frame to the wrong place, silently. The app's own report decides.
@@ -61,6 +68,32 @@ export async function loadReleaseSourceMap({ bundleUrl, platform, sourceMapPath,
   }
 
   warnings.push(`React Native frames are reported at bundle positions in ${bundleUrl}; no source map was found. Pass --source-map to symbolicate them.`);
+  return { retained: [], warnings };
+}
+
+/** Read a source map file into the retained shape, without its `sourcesContent`. */
+async function retainSourceMapFile(path, bundleUrl) {
+  const sourceMap = JSON.parse(await readFile(path, 'utf8'));
+  if (!sourceMap || typeof sourceMap !== 'object' || Array.isArray(sourceMap)) throw new Error('not a JSON object');
+  delete sourceMap.sourcesContent;
+  const size = JSON.stringify(sourceMap).length;
+  if (size > MAX_SOURCE_MAP_BYTES) throw new Error(`is ${Math.round(size / 1048576)} MB without its sources, past the retention limit`);
+  return { url: bundleUrl, sourceMapUrl: path, sourceMap };
+}
+
+/** The map of a NitroUI release build: `--source-map`, or the one `profile build --platform nitro` kept. */
+async function loadNitroSourceMap({ bundleUrl, sourceMapPath, cwd }) {
+  const warnings = [];
+  const candidates = sourceMapPath ? [resolve(cwd, sourceMapPath)] : NITRO_SOURCE_MAP_PATHS.map((path) => resolve(cwd, path));
+  for (const path of candidates) {
+    try {
+      return { retained: [await retainSourceMapFile(path, bundleUrl)], warnings };
+    } catch (error) {
+      // Only an explicit --source-map is worth complaining about when it is missing.
+      if (sourceMapPath || error?.code !== 'ENOENT') warnings.push(`Could not retain the source map ${path}: ${errorText(error)}`);
+    }
+  }
+  warnings.push(`NitroUI frames are reported at bytecode positions in ${bundleUrl}; no source map was found. Build with \`tracesift profile build --platform nitro\`, or pass --source-map <main.hbc.map>.`);
   return { retained: [], warnings };
 }
 
@@ -106,7 +139,7 @@ export async function runRnReleaseRecording(options) {
   const port = options.profilerPort ?? DEFAULT_PROFILER_PORT;
   let link = options.link ?? null;
   let sink;
-  let target = { platform: 'react-native', title: 'React Native app', url: `http://127.0.0.1:${port}` };
+  let target = { platform: options.platform === 'nitro' ? 'nitro' : 'react-native', title: options.platform === 'nitro' ? 'NitroUI app' : 'React Native app', url: `http://127.0.0.1:${port}` };
   let stopReason = 'manual';
   const warnings = [];
   let releaseStopWatchers = () => {};
@@ -120,8 +153,10 @@ export async function runRnReleaseRecording(options) {
     if (link.origin?.route === 'tunnel') unhold = holdTunnel(link.origin.udid);
     const bundleUrl = typeof hello.bundle === 'string' && hello.bundle ? hello.bundle : 'index.android.bundle';
 
+    // The hello says which framework the app is; --platform only says what was asked for.
+    const framework = hello.framework === 'nitro' || options.platform === 'nitro' ? 'nitro' : 'react-native';
     target = {
-      platform: 'react-native',
+      platform: framework,
       title: describeProfilerApp(hello),
       url: `http://127.0.0.1:${port}`,
       ...(typeof hello.app === 'string' ? { appId: hello.app } : {}),
@@ -178,14 +213,21 @@ export async function runRnReleaseRecording(options) {
       releaseStopWatchers();
     }
 
-    const profile = traceryToCpuProfile(parseTraceryProfile(text), { bundleUrl });
+    const profile = traceryToCpuProfile(parseTraceryProfile(text, { framework }), { bundleUrl });
+    // A NitroUI debug build runs the dev server's bundle, whose maps only the dev server holds.
+    if (framework === 'nitro' && typeof hello?.devServer === 'string' && options.sourceMaps !== false) {
+      const { symbolicateNitroDevProfile } = await import('./nitro-dev-symbolicate.js');
+      warnings.push(...(await symbolicateNitroDevProfile(profile, hello.devServer)).warnings);
+    }
     await writer.write(cpuProfileToTraceEvents(profile));
     await writer.end();
 
     await sink.status({ state: 'enriching' }).catch(() => undefined);
-    const collected = options.sourceMaps === false
+    // A debug build's frames were resolved through the dev server above; there is no map file to retain.
+    const devServerBuild = framework === 'nitro' && typeof hello?.devServer === 'string';
+    const collected = options.sourceMaps === false || devServerBuild
       ? { retained: [], warnings: [] }
-      : await loadReleaseSourceMap({ bundleUrl, platform: typeof hello?.platform === 'string' ? hello.platform : undefined, sourceMapPath: options.sourceMapPath });
+      : await loadReleaseSourceMap({ bundleUrl, platform: typeof hello?.platform === 'string' ? hello.platform : undefined, framework: framework === 'nitro' ? 'nitro' : undefined, sourceMapPath: options.sourceMapPath });
     warnings.push(...collected.warnings);
 
     // The Hermes sampler reports nothing about tasks or frames, so unlike the

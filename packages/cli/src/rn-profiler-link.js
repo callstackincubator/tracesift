@@ -259,8 +259,18 @@ export function discoverProfilerApps({ port = DEFAULT_PROFILER_PORT, windowMs = 
   });
 }
 
+/** A NitroUI app says so in its hello; every React Native build predates that field. */
+export function isNitroApp(hello) {
+  return hello?.framework === 'nitro';
+}
+
 /** Why neither React Native route found an app, said once for both. */
-export function noAppConnectedMessage(metroFailure, port = DEFAULT_PROFILER_PORT) {
+export function noAppConnectedMessage(metroFailure, port = DEFAULT_PROFILER_PORT, platform = 'rn') {
+  if (platform === 'nitro') {
+    return 'No NitroUI app connected.\n'
+      + `  Nothing dialled in on port ${port}. NitroUI has no Metro or inspector, so profiling goes through the in-app link in both debug and release builds. `
+      + 'Add @callstack/tracesift-profiler-nitro to the app, build it with TracesiftProfilingEnabled set in its Info.plist (`tracesift profile build --platform nitro` does both), then launch it and keep it in the foreground.';
+  }
   return 'No React Native app connected.\n'
     + `  Debug build over Metro: ${metroFailure}\n`
     + `  Release build on port ${port}: nothing dialled in. Install @callstack/tracesift-profiler and build with \`tracesift profile build\`, which also runs \`adb reverse tcp:${port} tcp:${port}\` on Android.`;
@@ -268,8 +278,9 @@ export function noAppConnectedMessage(metroFailure, port = DEFAULT_PROFILER_PORT
 
 /** How the app describes itself, for the recording's label. */
 export function describeProfilerApp(hello) {
-  const app = typeof hello.app === 'string' && hello.app ? hello.app : 'React Native app';
+  const app = typeof hello.app === 'string' && hello.app ? hello.app : (isNitroApp(hello) ? 'NitroUI app' : 'React Native app');
   const platform = hello.platform === 'ios' ? 'iOS' : hello.platform === 'android' ? 'Android' : null;
+  if (isNitroApp(hello)) return platform ? `${app} (${platform}, NitroUI)` : `${app} (NitroUI)`;
   return platform ? `${app} (${platform}, release)` : `${app} (release)`;
 }
 

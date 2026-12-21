@@ -1,0 +1,24 @@
+diff --git a/packages/nitro-ui-runtime/Sources/NitroUIRuntimeCoreCxx/JSRuntime.cpp b/packages/nitro-ui-runtime/Sources/NitroUIRuntimeCoreCxx/JSRuntime.cpp
+index ba2e6ee1e..bbf5bf2a8 100644
+--- a/packages/nitro-ui-runtime/Sources/NitroUIRuntimeCoreCxx/JSRuntime.cpp
++++ b/packages/nitro-ui-runtime/Sources/NitroUIRuntimeCoreCxx/JSRuntime.cpp
+@@ -32,6 +32,7 @@ static std::unique_ptr<facebook::hermes::HermesRuntime> createHermesRuntime() {
+                     .withEnableAsyncGenerators(true)
+                     .withIntl(true)
+                     .withMicrotaskQueue(true)
++                    .withEnableSampleProfiling(true)
+                     .build();
+   return facebook::hermes::makeHermesRuntime(config);
+ }
+diff --git a/packages/nitro-ui-runtime/android/src/main/cpp/AndroidRuntime.cpp b/packages/nitro-ui-runtime/android/src/main/cpp/AndroidRuntime.cpp
+index 8233fb59b..0b2933d6e 100644
+--- a/packages/nitro-ui-runtime/android/src/main/cpp/AndroidRuntime.cpp
++++ b/packages/nitro-ui-runtime/android/src/main/cpp/AndroidRuntime.cpp
+@@ -22,6 +22,7 @@ AndroidRuntime::AndroidRuntime() {
+                     .withEnableAsyncGenerators(true)
+                     .withIntl(true)
+                     .withMicrotaskQueue(true)
++                    .withEnableSampleProfiling(true)
+                     .build();
+   _runtime = facebook::hermes::makeHermesRuntime(config);
+   _dispatcher = std::make_shared<AndroidDispatcher>(*_runtime);

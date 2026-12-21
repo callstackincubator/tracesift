@@ -12,10 +12,13 @@ const NAMED_LOCATION = /^(.*)\((.+):(\d+):(\d+)\)$/;
 const ROOT_FUNCTION_NAME = '(root)';
 
 /** Parse the bytes a Hermes dump produced. */
-export function parseTraceryProfile(text) {
+export function parseTraceryProfile(text, { framework } = {}) {
   const trimmed = typeof text === 'string' ? text.trim() : '';
   if (trimmed === '') {
-    throw new Error('The app returned an empty profile. Hermes writes nothing when no runtime has the sampling profiler registered — reload the app and record again.');
+    const nitro = framework === 'nitro'
+      ? ' NitroUI creates its Hermes runtime without the sampler unless react-nitro enables sample profiling (`.withEnableSampleProfiling(true)` in createHermesRuntime); see the README of @callstack/tracesift-profiler-nitro.'
+      : '';
+    throw new Error(`The app returned an empty profile. Hermes writes nothing when no runtime has the sampling profiler registered — reload the app and record again.${nitro}`);
   }
   let raw;
   try {

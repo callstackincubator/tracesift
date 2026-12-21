@@ -1,0 +1,21 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": [
+    "tracesift"
+  ],
+  "apple": {
+    "moduleName": "TracesiftProfiler"
+  },
+  "android": {
+    "namespace": [
+      "tracesift"
+    ],
+    "cxxLibName": "TracesiftProfiler"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

@@ -24,7 +24,8 @@ export const RECORD_SUBCOMMANDS = Object.keys(RECORD_OPTIONS);
 
 export function parsePlatform(value) {
   if (value === 'rn' || value === 'react-native') return 'rn';
-  throw new Error('Use --platform rn to record a React Native app.');
+  if (value === 'nitro' || value === 'nitro-ui') return 'nitro';
+  throw new Error('Use --platform rn to record a React Native app, or --platform nitro for a NitroUI app.');
 }
 
 export function assertRecordOptions(command, subcommand, values) {
@@ -90,11 +91,44 @@ async function waitFor(home, predicate, timeout, onTimeout, pid) {
   }
 }
 
-/** List the React Native apps a recording could attach to, over either route. */
+/** List the NitroUI apps that answer on the profiler port. NitroUI has no Metro or inspector, so this is the only route. */
+async function nitroTargets(options) {
+  const { DEFAULT_PROFILER_PORT, describeReleaseApps, discoverProfilerApps, isNitroApp, noAppConnectedMessage } =
+    await import('./rn-profiler-link.js');
+  const { listBootedSimulators, listTunnelDevices } = await import('./ios-devices.js');
+  const port = options.profilerPort ?? DEFAULT_PROFILER_PORT;
+  const apps = (await (options.discoverApps ?? discoverProfilerApps)({ port })).filter(({ hello }) => isNitroApp(hello));
+  if (apps.length === 0) {
+    const error = new Error(noAppConnectedMessage(null, port, 'nitro'));
+    if (!options.json) throw error;
+    console.log(JSON.stringify({ apiVersion: 1, error: error.message }));
+    process.exitCode = 1;
+    return null;
+  }
+  const targets = describeReleaseApps(apps, await listBootedSimulators(), await listTunnelDevices().catch(() => []))
+    .map((target, index, all) => ({ ...target, transport: 'release', port, supportsMultipleDebuggers: false, recommended: all.length === 1 && index === 0 }));
+  if (options.json) {
+    console.log(JSON.stringify({ apiVersion: 1, platform: 'nitro', profilerPort: port, targets }));
+    return targets;
+  }
+  console.log(`NitroUI apps on port ${port}\n`);
+  for (const target of targets) {
+    console.log(`  ${target.title}${target.deviceName ? ` on ${target.deviceName}` : ''}`);
+    if (target.appId) console.log(`    app      ${target.appId}`);
+    console.log(`    target   ${target.id}`);
+  }
+  console.log(targets.length > 1
+    ? '\nRecord one with: tracesift record start --platform nitro --target-id <id>'
+    : '\nRecord it with: tracesift record start --platform nitro');
+  return targets;
+}
+
+/** List the React Native or NitroUI apps a recording could attach to. */
 export async function recordTargets(options = {}) {
   const platform = options.platform ?? 'rn';
+  if (platform === 'nitro') return nitroTargets(options);
   if (platform !== 'rn') {
-    throw new Error('tracesift record targets lists React Native apps. Run it with --platform rn.');
+    throw new Error('tracesift record targets lists React Native apps, or NitroUI apps with --platform nitro. Run it with --platform rn.');
   }
   const { noAppConnectedMessage, DEFAULT_PROFILER_PORT } =
     await import('./rn-profiler-link.js');
@@ -201,14 +235,14 @@ export async function recordTargets(options = {}) {
   return targets;
 }
 
-/** Start a React Native recording in a detached process. */
+/** Start a React Native or NitroUI recording in a detached process. */
 export async function recordStart(options = {}) {
   const home = getHome();
   await ensureHome(home);
   const running = await activeRecordState(home);
   if (running) throw new Error(`A recording is already running (${running.targetLabel || 'the app'}). Stop it with \`tracesift record stop\`.`);
   const payload = JSON.stringify({
-    home, platform: 'rn', metro: options.metro, app: options.app,
+    home, platform: options.platform ?? 'rn', metro: options.metro, app: options.app,
     device: options.device, targetId: options.targetId,
     profilerPort: options.profilerPort, sourceMapPath: options.sourceMapPath,
     sourceMaps: options.sourceMaps !== false, out: options.out,

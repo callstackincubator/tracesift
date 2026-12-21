@@ -10,6 +10,7 @@ tracesift explore /path/to/analysis.json --task 0
 tracesift explore /path/to/react-analysis.json --commit 1.2
 tracesift record targets --platform rn
 tracesift record start --platform rn
+tracesift record start --platform nitro
 tracesift record stop
 ```
 
@@ -24,6 +25,10 @@ tracesift record stop
 Run `tracesift record targets --platform rn` to list apps connected through Metro or the release profiler. Start a recording with `tracesift record start --platform rn`, perform the interaction, then run `tracesift record stop`. Use `--app`, `--device`, or `--target-id` to select a target. `--duration 30s` stops automatically. `record status` reports the current or last recording.
 
 A running TraceSift receives the profile in its capture library. Otherwise the CLI writes a `.json.gz` export under `recordings/` in the TraceSift home; `--out` chooses a different path. `--sink ingest|local` forces one mode. For release builds, `tracesift profile build` prepares and installs a profiler-enabled app; see [the profiler package](../profiler/README.md).
+
+## Recording a NitroUI profile
+
+NitroUI (react-nitro) apps run Static Hermes with no Metro or inspector in any build, so `--platform nitro` skips Metro and listens for the app on the profiler port (`--profiler-port`, default 8089) in debug and release builds. Run `tracesift profile build --platform nitro` in the app root to add the profiler module, build the Release configuration armed, and install it on the booted simulator or a wired iPhone (`--device`), then `tracesift record start --platform nitro`, interact, and `tracesift record stop`. The release source map is kept at `.nitro/tracesift/main.hbc.map`; `--source-map` names another. iOS only; NitroUI needs a one-line runtime patch until it lands upstream. See [the NitroUI profiler package](../profiler-nitro/README.md).
 
 ## Local integrations
 

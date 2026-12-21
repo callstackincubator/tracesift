@@ -1,19 +1,25 @@
 // Choosing between the two React Native capture routes.
 import { defaultMetroOrigin, metroTargets, parseMetroOrigin, selectMetroTarget } from './metro.js';
-import { awaitProfilerApp, DEFAULT_PROFILER_PORT, noAppConnectedMessage, RELEASE_TARGET_PREFIX, releaseSelection } from './rn-profiler-link.js';
+import { awaitProfilerApp, DEFAULT_PROFILER_PORT, isNitroApp, noAppConnectedMessage, RELEASE_TARGET_PREFIX, releaseSelection } from './rn-profiler-link.js';
 import { errorText } from './record-common.js';
 import { writeRecordState } from './record-state.js';
 
 // How long to hold the port open for a release build before giving up.
 const CONNECT_TIMEOUT_MS = 20_000;
 
-/** Record from whichever React Native app we can reach. */
+/** Record from whichever React Native app we can reach, or from a NitroUI app, which has no Metro to try. */
 export async function runRnAnyRecording(options) {
   const port = options.profilerPort ?? DEFAULT_PROFILER_PORT;
   // A chosen `release:<device>` target is never a Metro target: skip Metro and
   // accept only that device's app.
   const chosen = typeof options.targetId === 'string' && options.targetId.startsWith(RELEASE_TARGET_PREFIX);
   const selection = chosen ? await releaseSelection(options.targetId) : {};
+  // NitroUI has no inspector in any build, so it is only ever the in-app link, and only a NitroUI app will do.
+  const nitro = options.platform === 'nitro';
+  if (nitro) {
+    const chosenAccept = selection.accept;
+    selection.accept = (hello, origin) => isNitroApp(hello) && (!chosenAccept || chosenAccept(hello, origin));
+  }
 
   // The listener goes up first so an app that is already retrying its dial is
   // caught while Metro is still being probed.
@@ -23,7 +29,7 @@ export async function runRnAnyRecording(options) {
   // rejection in between would take the recorder down with it.
   pending.catch(() => undefined);
 
-  const metroFailure = chosen ? 'A release build was chosen.' : await probeMetro(options);
+  const metroFailure = nitro ? 'NitroUI has no Metro.' : chosen ? 'A release build was chosen.' : await probeMetro(options);
   if (!metroFailure) {
     controller.abort(new Error('Recording over Metro instead.'));
     pending.then((link) => link.close()).catch(() => undefined);
@@ -33,7 +39,7 @@ export async function runRnAnyRecording(options) {
 
   let timer;
   const deadline = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(noAppConnectedMessage(metroFailure, port))), CONNECT_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new Error(noAppConnectedMessage(metroFailure, port, nitro ? 'nitro' : 'rn'))), CONNECT_TIMEOUT_MS);
     timer.unref?.();
   });
   deadline.catch(() => undefined);
@@ -52,7 +58,7 @@ export async function runRnAnyRecording(options) {
       state: 'failed',
       startedAt: Date.now(),
       url: `http://127.0.0.1:${port}`,
-      targetLabel: 'React Native app',
+      targetLabel: nitro ? 'NitroUI app' : 'React Native app',
       error: errorText(error),
     }).catch(() => undefined);
     throw error;

@@ -35,16 +35,16 @@ try {
   tracesift start [--port 3000] [--no-open]
   tracesift explore <analysis-path> [--task 0] [--focus node-id]
   tracesift explore <analysis-path> --commit 1.2
-  tracesift record targets --platform rn [--metro http://127.0.0.1:8081] [--json]
-  tracesift record start --platform rn [--app id] [--device name] [--target-id id]
+  tracesift record targets --platform rn|nitro [--metro http://127.0.0.1:8081] [--json]
+  tracesift record start --platform rn|nitro [--app id] [--device name] [--target-id id]
                                       [--profiler-port 8089] [--source-map path]
   tracesift record stop
   tracesift record status [--json]
-  tracesift profile build [--platform android|ios] [--variant release] [--device id]
+  tracesift profile build [--platform android|ios|nitro] [--variant release] [--device id]
                           [--profiler-port 8089] [--no-install] [--no-launch] [--team id]
   tracesift profile devices
 
-Record a running React Native app through Metro or the release profiler. A recording
+Record a running React Native app through Metro or the release profiler, or a NitroUI app (--platform nitro) through the in-app profiler link. A recording
 streams into a running TraceSift or writes a .json.gz file for later analysis.
 Choose the model and enter its API key in Analysis settings.
 Requires Node.js >=22.19 on x64 or arm64 macOS/Linux (WSL supported).`);

@@ -82,9 +82,12 @@ const devSuffix = /\$\d+$/;
 /** Names no application function realistically uses. */
 const internalNamePatterns = [/Fiber/, /^recursivelyTraverse/, /^unstable_/];
 
-/** Only the renderer/reconciler/scheduler packages, not every framework module. */
+/**
+ * Only the renderer/reconciler/scheduler packages, not every framework module. NitroUI's renderer is a
+ * React custom reconciler; it is a source path in a monorepo checkout and a package in an installed app.
+ */
 const internalModules =
-  /node_modules[\\/](?:react|react-dom|react-reconciler|scheduler)[\\/]|react-native[\\/]Libraries[\\/]Renderer[\\/]/i;
+  /node_modules[\\/](?:react|react-dom|react-reconciler|scheduler|nitro-ui-renderer)[\\/]|packages[\\/]nitro-ui-renderer[\\/]|react-native[\\/]Libraries[\\/]Renderer[\\/]/i;
 
 export function isFrameworkInternalFrame(frame: CdpCallFrame): boolean {
   const name = frame.functionName.replace(devSuffix, "");

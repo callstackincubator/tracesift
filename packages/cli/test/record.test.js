@@ -192,6 +192,8 @@ test('the local sink honours an explicit output path', async (t) => {
 test('record commands require an RN platform and reject unrelated options', () => {
   assert.equal(parsePlatform('rn'), 'rn');
   assert.equal(parsePlatform('react-native'), 'rn');
+  assert.equal(parsePlatform('nitro'), 'nitro');
+  assert.equal(parsePlatform('nitro-ui'), 'nitro');
   assert.throws(() => parsePlatform(undefined), /--platform rn/);
   assert.throws(() => parsePlatform('chrome'), /--platform rn/);
   assert.doesNotThrow(() => assertRecordOptions('record', 'start', { platform: 'rn', duration: '5s', sink: 'local' }));
