@@ -6,6 +6,7 @@ import { parseTraceryProfile, traceryToCpuProfile } from '../packages/cli/src/he
 import { coerceCdpProfile } from '../src/lib/js-profile.ts';
 import { classifyByRule } from '../src/lib/frame-classes.ts';
 import { symbolicateProfile } from '../src/lib/symbolicate.ts';
+import { extractTasks } from '../src/lib/tasks.ts';
 
 /** A real capture of react-nitro's example app (NitroUI, Static Hermes, iOS simulator, Release) taken
  * through @callstack/tracesift-profiler-nitro, with the `main.hbc.map` its build wrote. */
@@ -80,4 +81,14 @@ test('a debug capture arrives symbolicated, with React internals told apart from
   assert.equal(classifyByRule(byUrl('react-reconciler.development.js')[0].callFrame), 'framework');
   assert.equal(classifyByRule(byUrl('packages/nitro-ui-renderer/')[0].callFrame), 'framework');
   assert.equal(classifyByRule(byUrl('@react-navigation/core/')[0].callFrame), 'library');
+});
+
+test('time the runtime spent waiting is idle, so the recording is cut into tasks instead of one long block', () => {
+  const { profile } = load();
+  const { tasks } = extractTasks(profile);
+  const recordingMs = (profile.timeDeltas.reduce((sum, delta) => sum + delta, 0)) / 1000;
+  // Before root-only samples were marked idle this was a single task covering the whole recording.
+  assert.ok(tasks.length > 1, `${tasks.length} task`);
+  const busyMs = tasks.reduce((sum, task) => sum + task.durationMs, 0);
+  assert.ok(busyMs < recordingMs * 0.2, `${busyMs} ms busy of ${recordingMs} ms`);
 });

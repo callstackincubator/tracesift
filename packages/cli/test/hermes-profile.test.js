@@ -142,3 +142,18 @@ test('the converted profile survives cpuProfileToTraceEvents into Profile and Pr
   assert.deepEqual(events[1].args.data.cpuProfile.samples, [3, 4, 3]);
   assert.deepEqual(events[1].args.data.timeDeltas, [0, 100, 250]);
 });
+
+test('a sample whose stack is only the root is idle, so it ends a task rather than extending one', () => {
+  const profile = traceryToCpuProfile(parseTraceryProfile(JSON.stringify(tracery({
+    samples: [
+      { cpu: '-1', name: '', ts: '81000', pid: 999, tid: '7', weight: '1', sf: 3 },
+      { cpu: '-1', name: '', ts: '81100', pid: 999, tid: '7', weight: '1', sf: 1 },
+      { cpu: '-1', name: '', ts: '81200', pid: 999, tid: '7', weight: '1', sf: 1 },
+    ],
+  }))), { bundleUrl: BUNDLE });
+  const idle = profile.nodes.find((node) => node.callFrame.functionName === '(idle)');
+
+  assert.ok(idle, 'an (idle) node was added');
+  assert.equal(idle.parent, 1);
+  assert.deepEqual(profile.samples, [3, idle.id, idle.id]);
+});
