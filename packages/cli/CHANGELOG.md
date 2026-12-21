@@ -1,5 +1,11 @@
 # @callstack/tracesift
 
+## 0.7.1
+
+### Patch Changes
+
+- 0b4ed47: An empty React Native release recording now explains that Hermes has one sampling profiler per app, so another library driving it (for example an error-monitoring SDK with JS profiling on) can reset or collect its samples mid-recording, instead of only suggesting a longer recording.
+
 ## 0.7.0
 
 ### Minor Changes
