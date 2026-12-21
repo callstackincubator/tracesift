@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { parseTraceryProfile, traceryToCpuProfile } from '../src/hermes-profile.js';
+import { EMPTY_PROFILE_MESSAGE, parseTraceryProfile, traceryToCpuProfile } from '../src/hermes-profile.js';
 import { cpuProfileToTraceEvents } from '../src/record-rn-session.js';
 
 const BUNDLE = 'index.android.bundle';
@@ -141,4 +141,10 @@ test('the converted profile survives cpuProfileToTraceEvents into Profile and Pr
   assert.equal(events[1].args.data.cpuProfile.nodes.length, 5, 'the node table rides in the first chunk');
   assert.deepEqual(events[1].args.data.cpuProfile.samples, [3, 4, 3]);
   assert.deepEqual(events[1].args.data.timeDeltas, [0, 100, 250]);
+});
+
+test('an empty profile names the shared sampler as a cause, not only a short recording', () => {
+  assert.throws(() => traceryToCpuProfile({ samples: [], stackFrames: {} }), (error) => error.message === EMPTY_PROFILE_MESSAGE);
+  assert.match(EMPTY_PROFILE_MESSAGE, /one sampling profiler per app/);
+  assert.match(EMPTY_PROFILE_MESSAGE, /record for longer/);
 });
