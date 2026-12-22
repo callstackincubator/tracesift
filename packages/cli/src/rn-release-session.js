@@ -32,6 +32,8 @@ const GRADLE_SOURCE_MAP_PATHS = [
  * Xcode phase writes it for a build made another way is under DERIVED_FILE_DIR, which has no fixed path. */
 const NITRO_SOURCE_MAP_PATHS = [
   '.nitro/tracesift/main.hbc.map',
+  // Where NitroUI's Gradle build leaves a Release map, for a build made without `profile build`.
+  '.nitro/android/runtime-build/generated/nitroUI/sourcemaps/release/main.hbc.map',
 ];
 
 /** Load the source map for the bundle the app reported. */
@@ -217,7 +219,7 @@ export async function runRnReleaseRecording(options) {
     // A NitroUI debug build runs the dev server's bundle, whose maps only the dev server holds.
     if (framework === 'nitro' && typeof hello?.devServer === 'string' && options.sourceMaps !== false) {
       const { symbolicateNitroDevProfile } = await import('./nitro-dev-symbolicate.js');
-      warnings.push(...(await symbolicateNitroDevProfile(profile, hello.devServer)).warnings);
+      warnings.push(...(await symbolicateNitroDevProfile(profile, hello.devServer, { platform: hello.platform })).warnings);
     }
     await writer.write(cpuProfileToTraceEvents(profile));
     await writer.end();

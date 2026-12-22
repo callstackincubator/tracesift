@@ -264,12 +264,21 @@ export function isNitroApp(hello) {
   return hello?.framework === 'nitro';
 }
 
+/** Whether a NitroUI app on an Android emulator or a USB device (both reach the CLI over `adb reverse`, so loopback) is the
+ * one a recording should attach to. */
+export function isAndroidNitroApp(hello, origin) {
+  return origin?.route === 'loopback' && hello?.platform === 'android' && isNitroApp(hello);
+}
+
 /** Why neither React Native route found an app, said once for both. */
-export function noAppConnectedMessage(metroFailure, port = DEFAULT_PROFILER_PORT, platform = 'rn') {
+export function noAppConnectedMessage(metroFailure, port = DEFAULT_PROFILER_PORT, platform = 'rn', os) {
   if (platform === 'nitro') {
+    const ios = 'iOS: Debug runs (`nitro-ui ios` with the dev server) start the link automatically; for Release use `tracesift profile build --platform nitro`. The link stays off if Info.plist sets TracesiftProfilingEnabled to false.';
+    const android = `Android: Debug runs start the link automatically; for Release use \`tracesift profile build --platform nitro\`, or run \`adb shell setprop debug.tracesift.<package> 1\` and \`adb reverse tcp:${port} tcp:${port}\`, then relaunch the app. The link stays off if that property is 0.`;
+    const hints = os === 'ios' ? [ios] : os === 'android' ? [android] : [ios, android];
     return 'No NitroUI app connected.\n'
       + `  Nothing dialled in on port ${port}. NitroUI has no Metro or inspector, so profiling goes through the in-app link in both debug and release builds. `
-      + 'Add @callstack/tracesift-profiler-nitro to the app and launch it in the foreground. Debug runs (`nitro-ui ios` with the dev server) start the link automatically; for Release use `tracesift profile build --platform nitro`. The link stays off if Info.plist sets TracesiftProfilingEnabled to false.';
+      + `Add @callstack/tracesift-profiler-nitro to the app and launch it in the foreground.\n  ${hints.join('\n  ')}`;
   }
   return 'No React Native app connected.\n'
     + `  Debug build over Metro: ${metroFailure}\n`

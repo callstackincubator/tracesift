@@ -20,7 +20,7 @@ export const PROFILE_SUBCOMMANDS = ['build', 'devices'];
 
 /** Which options each `profile` subcommand understands. */
 const PROFILE_OPTIONS = {
-  build: ['platform', 'variant', 'device', 'profiler-port', 'no-install', 'no-launch', 'team'],
+  build: ['platform', 'variant', 'device', 'profiler-port', 'no-install', 'no-launch', 'team', 'os'],
   devices: [],
 };
 

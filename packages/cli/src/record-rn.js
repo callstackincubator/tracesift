@@ -1,6 +1,7 @@
 // Choosing between the two React Native capture routes.
 import { defaultMetroOrigin, metroTargets, parseMetroOrigin, selectMetroTarget } from './metro.js';
-import { awaitProfilerApp, DEFAULT_PROFILER_PORT, isNitroApp, noAppConnectedMessage, RELEASE_TARGET_PREFIX, releaseSelection } from './rn-profiler-link.js';
+import { reverseAndroidDevices } from './android-devices.js';
+import { awaitProfilerApp, DEFAULT_PROFILER_PORT, isAndroidNitroApp, isNitroApp, noAppConnectedMessage, RELEASE_TARGET_PREFIX, releaseSelection } from './rn-profiler-link.js';
 import { errorText } from './record-common.js';
 import { writeRecordState } from './record-state.js';
 
@@ -17,8 +18,14 @@ export async function runRnAnyRecording(options) {
   // NitroUI has no inspector in any build, so it is only ever the in-app link, and only a NitroUI app will do.
   const nitro = options.platform === 'nitro';
   if (nitro) {
+    // An Android app reaches this machine through `adb reverse`; the profile build set it up, and a device that
+    // was unplugged or restarted since has lost it. Redoing it is harmless.
+    const reversed = await (options.reverseAndroid ?? reverseAndroidDevices)(port, { device: options.device }).catch(() => []);
+    // `--device <serial>` naming an Android device means that device's app, and no other.
+    const androidOnly = Boolean(options.device) && reversed.includes(options.device);
     const chosenAccept = selection.accept;
-    selection.accept = (hello, origin) => isNitroApp(hello) && (!chosenAccept || chosenAccept(hello, origin));
+    selection.accept = (hello, origin) => (androidOnly ? isAndroidNitroApp(hello, origin) : isNitroApp(hello))
+      && (!chosenAccept || chosenAccept(hello, origin));
   }
 
   // The listener goes up first so an app that is already retrying its dial is

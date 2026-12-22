@@ -97,6 +97,9 @@ async function nitroTargets(options) {
     await import('./rn-profiler-link.js');
   const { listBootedSimulators, listTunnelDevices } = await import('./ios-devices.js');
   const port = options.profilerPort ?? DEFAULT_PROFILER_PORT;
+  // Android apps dial 127.0.0.1 on the device, which only reaches this machine through `adb reverse`.
+  const { reverseAndroidDevices } = await import('./android-devices.js');
+  await (options.reverseAndroid ?? reverseAndroidDevices)(port).catch(() => []);
   const apps = (await (options.discoverApps ?? discoverProfilerApps)({ port })).filter(({ hello }) => isNitroApp(hello));
   if (apps.length === 0) {
     const error = new Error(noAppConnectedMessage(null, port, 'nitro'));

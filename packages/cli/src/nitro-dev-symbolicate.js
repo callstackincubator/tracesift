@@ -25,6 +25,17 @@ export function isLocalOrigin(origin) {
   }
 }
 
+/** The address the CLI reaches the dev server at. An Android emulator reports the host as `10.0.2.2`, which only the
+ * emulator can route; from this machine the same server is `localhost`. */
+export function reachableDevServer(devServer, platform) {
+  if (platform !== 'android') return devServer;
+  let url;
+  try { url = new URL(devServer); } catch { return devServer; }
+  if (url.hostname !== '10.0.2.2') return devServer;
+  url.hostname = 'localhost';
+  return url.origin;
+}
+
 /** `file:line:column` out of the server's rewritten stack line, or null when it left the frame alone. */
 function resolvedLocation(line) {
   const match = /\((.+):(\d+):(\d+)\)$/.exec(line);
@@ -37,7 +48,8 @@ function resolvedLocation(line) {
  * kept as `bundleUrl`/`bundleLineNumber`/`bundleColumnNumber`, as the analyzer's own symbolication does.
  * Returns how many frames resolved, and a warning when the server could not be used.
  */
-export async function symbolicateNitroDevProfile(profile, devServer, { fetchImpl = fetch } = {}) {
+export async function symbolicateNitroDevProfile(profile, reportedDevServer, { fetchImpl = fetch, platform } = {}) {
+  const devServer = reachableDevServer(reportedDevServer, platform);
   const frames = new Map();
   for (const { callFrame } of profile.nodes) {
     if (!NITRO_URL.test(callFrame.url) || callFrame.lineNumber < 0 || callFrame.columnNumber < 0) continue;
