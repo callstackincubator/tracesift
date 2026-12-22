@@ -2,7 +2,7 @@
 // iPhone, or an Android emulator or device. NitroUI builds through `nitro-ui ios` or `nitro-ui android`, which are
 // asked only to build; the app is then armed, installed and launched here, the way profile-build.js does it for
 // React Native.
-import { access, copyFile, mkdir, readdir, readFile, stat } from 'node:fs/promises';
+import { access, copyFile, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
@@ -124,6 +124,9 @@ export async function resolveNitroTarget(options, execCapture) {
 /** Build, arm, install and launch a profiling build of a NitroUI app on an Android emulator or device. */
 async function profileBuildAndroid({ options, root, cli, serial, port, exec, execCapture }) {
   const abi = await deviceNitroAbi(serial, execCapture);
+  // The map is written early in a build and the APK minutes later, so its age says nothing. Removing the previous one
+  // before building makes its existence mean this build wrote it.
+  await rm(join(root, NITRO_ANDROID_SOURCE_MAP), { force: true });
   console.log(`Building the app (Release, ${abi}) for ${serial} with nitro-ui.`);
   await exec(cli, ['android', '--release', '--build-only', '--abi', abi], { cwd: root });
 
@@ -133,10 +136,6 @@ async function profileBuildAndroid({ options, root, cli, serial, port, exec, exe
   const builtMap = join(root, NITRO_ANDROID_SOURCE_MAP);
   if (!await exists(builtMap)) {
     throw new Error(`The build left no main.hbc.map at ${builtMap}. Without it every frame in a profile is a bytecode offset.`);
-  }
-  const stale = await mapIsStale(builtMap, apkPath);
-  if (stale) {
-    console.warn(`\nWarning: ${builtMap} (${stale.mapMtime.toISOString()}) is older than the APK it should describe (${apkPath}). It may be left over from an earlier build.`);
   }
   const sourceMap = join(root, NITRO_SOURCE_MAP_PATH);
   await mkdir(join(sourceMap, '..'), { recursive: true });
@@ -171,7 +170,7 @@ async function profileBuildAndroid({ options, root, cli, serial, port, exec, exe
   console.log('');
   console.log('Ready. Record it with:');
   console.log(`  tracesift record start --platform nitro --device ${serial}`);
-  return { applicationId, apkPath, sourceMap, staleMap: Boolean(stale), port, target: 'android', serial, abi };
+  return { applicationId, apkPath, sourceMap, staleMap: false, port, target: 'android', serial, abi };
 }
 
 /** Build, arm, install and launch a profiling build of a NitroUI app. */

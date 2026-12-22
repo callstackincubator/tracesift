@@ -102,10 +102,20 @@ async function fixtureApp(t, { elements } = {}) {
   return root;
 }
 
+const BUILT_MAP = ['.nitro', 'android', 'runtime-build', 'generated', 'nitroUI', 'sourcemaps', 'release'];
+async function writeBuiltMap(root, text) {
+  await mkdir(join(root, ...BUILT_MAP), { recursive: true });
+  await writeFile(join(root, ...BUILT_MAP, 'main.hbc.map'), text);
+}
+
 /** Fakes adb for one device; every command is recorded as `[command, ...args]` with the adb path reduced to `adb`. */
-function fakeAdb({ abi = 'arm64-v8a', serial = 'emulator-5554', simulators = [], extraDevices = [] } = {}) {
+function fakeAdb({ abi = 'arm64-v8a', serial = 'emulator-5554', simulators = [], extraDevices = [], buildWritesMapFor = null } = {}) {
   const run = [];
-  const exec = async (command, args) => { run.push([basename(command) === 'adb' || basename(command).startsWith('adb') ? 'adb' : command, ...args]); };
+  const exec = async (command, args) => {
+    // `nitro-ui android --build-only` writes the source map; nothing else does.
+    if (buildWritesMapFor && basename(command) === 'nitro-ui') await writeBuiltMap(buildWritesMapFor, '{"version":3}');
+    run.push([basename(command) === 'adb' || basename(command).startsWith('adb') ? 'adb' : command, ...args]);
+  };
   const execCapture = async (command, args) => {
     if (command === 'xcrun') return JSON.stringify({ devices: { runtime: simulators } });
     const joined = args.join(' ');
@@ -120,7 +130,7 @@ function fakeAdb({ abi = 'arm64-v8a', serial = 'emulator-5554', simulators = [],
 
 test('profile build for Android runs the whole adb sequence, with the per-package property', async (t) => {
   const root = await fixtureApp(t);
-  const { run, exec, execCapture } = fakeAdb({ abi: 'x86_64' });
+  const { run, exec, execCapture } = fakeAdb({ abi: 'x86_64', buildWritesMapFor: root });
   t.mock.method(console, 'log', () => undefined);
   const result = await profileBuildNitro({ projectRoot: root, exec, execCapture, os: 'android', device: 'emulator-5554' });
 
@@ -141,7 +151,7 @@ test('profile build for Android runs the whole adb sequence, with the per-packag
 
 test('profile build picks arm64-v8a from the device, and a custom port goes into the property and the reverse', async (t) => {
   const root = await fixtureApp(t);
-  const { run, exec, execCapture } = fakeAdb({ abi: 'arm64-v8a' });
+  const { run, exec, execCapture } = fakeAdb({ abi: 'arm64-v8a', buildWritesMapFor: root });
   t.mock.method(console, 'log', () => undefined);
   await profileBuildNitro({ projectRoot: root, exec, execCapture, device: 'emulator-5554', profilerPort: 9100, launch: false });
   assert.ok(run[0].includes('arm64-v8a'));
@@ -165,6 +175,22 @@ test('a missing source map stops the build before anything is installed', async 
   t.mock.method(console, 'log', () => undefined);
   await assert.rejects(profileBuildNitro({ projectRoot: root, exec, execCapture, device: 'emulator-5554' }), /no main\.hbc\.map/);
   assert.ok(!run.some((args) => args.includes('install')));
+});
+
+test('a source map left by an earlier build is removed first, and a fresh one is never called stale', async (t) => {
+  const root = await fixtureApp(t);
+  await writeBuiltMap(root, '{"version":3,"old":true}');
+  const warnings = [];
+  t.mock.method(console, 'log', () => undefined);
+  t.mock.method(console, 'warn', (message) => warnings.push(message));
+  // The build fails to write a map: the earlier one must not be taken for it.
+  const none = fakeAdb();
+  await assert.rejects(profileBuildNitro({ projectRoot: root, exec: none.exec, execCapture: none.execCapture, device: 'emulator-5554' }), /no main\.hbc\.map/);
+  // The map is older than the APK, as it is in every real build (it is written first, the native build follows).
+  const built = fakeAdb({ buildWritesMapFor: root });
+  await profileBuildNitro({ projectRoot: root, exec: built.exec, execCapture: built.execCapture, device: 'emulator-5554' });
+  assert.equal(await readFile(join(root, '.nitro', 'tracesift', 'main.hbc.map'), 'utf8'), '{"version":3}');
+  assert.deepEqual(warnings, []);
 });
 
 test('the APK lookup takes the one matching the ABI, or a universal one', async (t) => {
