@@ -13,7 +13,7 @@ cd /path/to/react-nitro
 git apply /path/to/tracesift/packages/profiler-nitro/patches/nitro-ui-runtime-enable-sample-profiling.patch
 ```
 
-It is one line per platform (`JSRuntime.cpp` for iOS, `AndroidRuntime.cpp` for Android; current react-nitro already has the Android one). Without it, `tracesift record` fails with "returned an empty profile".
+It is one line per platform: `JSRuntime.cpp` for iOS and `AndroidRuntime.cpp` for Android. No NitroUI release has either line yet, 0.7.0 included, so apply both hunks. In an app that installs `nitro-ui-runtime` from npm, patch the package itself (for example with `bun patch nitro-ui-runtime`), using the same two hunks with paths relative to the package (`Sources/NitroUIRuntimeCoreCxx/JSRuntime.cpp`, `android/src/main/cpp/AndroidRuntime.cpp`). If only the iOS hunk is applied, Android recordings fail with "returned an empty profile".
 
 ## Use it
 
