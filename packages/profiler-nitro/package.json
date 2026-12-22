@@ -20,6 +20,7 @@
   "files": [
     "src",
     "cpp",
+    "android",
     "ios",
     "nitrogen",
     "Package.swift",
@@ -31,6 +32,7 @@
     "nitroui",
     "react-nitro",
     "ios",
+    "android",
     "hermes",
     "profiling",
     "performance"
@@ -45,6 +47,9 @@
   "nitroUI": {
     "ios": {
       "appInitializer": "TracesiftProfilerStart"
+    },
+    "android": {
+      "activityInitializer": "com.callstack.tracesift.TracesiftProfilerModule"
     }
   },
   "publishConfig": {
@@ -53,6 +58,6 @@
   "repository": "https://github.com/callstackincubator/tracesift.git",
   "scripts": {
     "specs": "nitrogen",
-    "test": "echo \"no JS tests; the conversion is tested in packages/cli\""
+    "test": "sh test/run.sh"
   }
 }

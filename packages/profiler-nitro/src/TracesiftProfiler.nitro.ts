@@ -1,12 +1,20 @@
-import { iOS, type HybridObject } from 'nitro-core'
+import { Android, iOS, type HybridObject } from 'nitro-core'
 
 export * from '#nitro/TracesiftProfiler'
 
 /**
- * Handle on the tracesift profiler link. The link starts on its own at launch when the app's
- * Info.plist sets `TracesiftProfilingEnabled`; this object only reports on it.
+ * Handle on the tracesift profiler link. The link starts on its own at launch when profiling is enabled for the app
+ * (iOS: Info.plist `TracesiftProfilingEnabled`; Android: the `debug.tracesift.<package>` system property); this object
+ * only reports on it.
  */
 @iOS({
+  language: 'c++',
+  implementation: {
+    className: 'HybridTracesiftProfiler',
+    include: '<TracesiftProfiler/HybridTracesiftProfiler.hpp>',
+  },
+})
+@Android({
   language: 'c++',
   implementation: {
     className: 'HybridTracesiftProfiler',
@@ -16,6 +24,6 @@ export * from '#nitro/TracesiftProfiler'
 export declare class TracesiftProfiler extends HybridObject {
   public constructor()
 
-  /** True when this build started the profiler link, that is, profiling is enabled in the Info.plist. */
+  /** True when this build started the profiler link, that is, profiling is enabled for this app. */
   isLinked(): boolean
 }
