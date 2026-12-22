@@ -49,9 +49,11 @@ The module starts itself at launch through NitroUI's `nitroUI.android.activityIn
 1. `debug.tracesift.<package>` = `0` → **off**.
 2. `debug.tracesift.<package>` = `1` → on. The port is in `debug.tracesift.<package>.port` (default 8089). `profile build` sets both:
    `adb shell setprop debug.tracesift.com.example.app 1`
-3. A Debug run → on: a debuggable app that embeds no `main.hbc`.
+3. A Debug run → on: a debuggable app (a Release APK is never debuggable).
 
 The property is per package, so it never turns on another app's link, and it lasts until the device reboots. A plain Release build has none of these and opens no socket. `adb logcat -s TracesiftProfiler` names the rule that applied.
+
+**Keep the app in the foreground.** Android freezes a backgrounded process, and a frozen app cannot answer `record stop`. Leaving the app (for example the back key on the first screen) during a recording ends it with "The app did not finish sending the profile in time".
 
 **Debug symbolication.** An emulator reports the dev server as `10.0.2.2`; the CLI rewrites it to `localhost` before calling `/symbolicate`.
 
@@ -86,7 +88,7 @@ A plain Release build (`nitro-ui ios --release`) has none of these and opens no 
 | Release | `main.hbc.map`, written by NitroUI's Xcode phase. `profile build` keeps a copy at `.nitro/tracesift/main.hbc.map`; otherwise pass `--source-map <path>`. |
 | Debug | The dev server (`nitro-ui start`) holds the maps in memory; frames are resolved by POSTing them to its `/symbolicate` route. |
 
-Release frames are reported by Hermes at bytecode positions in `app:///main.hbc` and resolved through the map. The bundler's module-initialiser wrappers (`init_<Module>`) have no original position and stay as bytecode offsets, so a release capture is `partial` by design.
+Release frames are reported by Hermes at bytecode positions in `app:///main.hbc` on iOS and `main.js` on Android and resolved through the map. The bundler's module-initialiser wrappers (`init_<Module>`) have no original position and stay as bytecode offsets, so a release capture is `partial` by design.
 
 ## What a profile contains
 

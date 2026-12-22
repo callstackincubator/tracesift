@@ -223,7 +223,7 @@ Decision decide(const std::string& flag, const std::string& portValue, bool debu
     decision.reason = "the debug.tracesift.<package> property";
   } else if (debugRun) {
     decision.enabled = true;
-    decision.reason = "a Debug run (debuggable app, no embedded main.hbc)";
+    decision.reason = "a Debug run (debuggable app)";
   }
   return decision;
 }
@@ -300,17 +300,22 @@ bool ProfilerLinkCore::handle(const std::string& line, int fd) {
     if (hz < 1 || hz > 10000) hz = kDefaultHz;
     auto* root = hermesRoot();
     if (root == nullptr) return writeLine(fd, errorLine(message.id, "Hermes is not available in this app (JSC is not supported)."));
+    log_("sampling started at " + std::to_string(hz) + " Hz");
     root->enableSamplingProfiler(hz);
     sampling_ = true;
+    log_("sampling enabled");
   } else if (message.type == "stop") {
     if (!sampling_) return writeLine(fd, errorLine(message.id, "no profile was started"));
     auto* root = hermesRoot();
     if (root == nullptr) return writeLine(fd, errorLine(message.id, "Hermes is not available in this app."));
     std::ostringstream stream;
+    log_("dumping the profile");
     root->dumpSampledTraceToStream(stream);
+    log_("dumped " + std::to_string(stream.str().size()) + " bytes");
     // Dumping clears Hermes' buffer, so `disable` follows and a profile is collected once.
     sampling_ = false;
     root->disableSamplingProfiler();
+    log_("sampling disabled, sending");
     return sendProfile(stream.str(), message.id, fd);
   }
   return true;

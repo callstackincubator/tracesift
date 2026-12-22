@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @DoNotStrip
 object TracesiftProfilerModule : NitroActivityInitializer {
   private const val TAG = "TracesiftProfiler"
-  private const val EMBEDDED_BUNDLE = "main.hbc"
+  private const val EMBEDDED_BUNDLE = "main.js"
   private const val DEV_SESSION = "com.margelo.nitro.dev.DevSession"
 
   private val started = AtomicBoolean(false)
@@ -40,18 +40,12 @@ object TracesiftProfilerModule : NitroActivityInitializer {
     }
   }
 
-  /** A Debug run: a debuggable app that embeds no bundle, so NitroUI loads its JavaScript from the dev server. */
-  private fun isDebugRun(context: Context): Boolean {
-    val debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-    return debuggable && !hasEmbeddedBundle(context)
-  }
-
-  private fun hasEmbeddedBundle(context: Context): Boolean = try {
-    context.assets.open(EMBEDDED_BUNDLE).close()
-    true
-  } catch (_: Exception) {
-    false
-  }
+  /**
+   * A Debug run: a debuggable app. Both Debug and Release APKs carry `assets/main.js`, so the bundle cannot tell them
+   * apart, and a Release APK is never debuggable.
+   */
+  private fun isDebugRun(context: Context): Boolean =
+    (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
   /** The dev server NitroUI loaded the app from, without a trailing slash. Null in Release, which has no dev tools. */
   private fun devServer(): String? = try {
@@ -70,9 +64,8 @@ object TracesiftProfilerModule : NitroActivityInitializer {
     val context = appContext
     val devServer = devServer()
     val bundle = when {
-      context != null && hasEmbeddedBundle(context) -> "app:///$EMBEDDED_BUNDLE"
       devServer != null -> "$devServer/app.js"
-      else -> "main.js"
+      else -> EMBEDDED_BUNDLE
     }
     val device = listOf(Build.MANUFACTURER, Build.MODEL).filter { !it.isNullOrBlank() }.joinToString(" ")
     return arrayOf(context?.packageName ?: "unknown", bundle, device, devServer ?: "")
