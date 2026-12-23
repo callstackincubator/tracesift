@@ -57,7 +57,7 @@ function CapturePage() {
           <section className="capture-intro">
             <span className="eyebrow">React Native and NitroUI capture</span>
             <h1>Recorded profiles</h1>
-            <p>Use <code>tracesift record start --platform rn</code> (or <code>--platform nitro</code> for a NitroUI app) to record a running app. Captures streamed to TraceSift appear here.</p>
+            <p>Use <code>tracesift record start --platform rn</code> (or <code>--platform nitro</code> for a NitroUI app, on iOS or Android) to record a running app. Captures streamed to TraceSift appear here.</p>
           </section>
           {error && <div className="capture-error" role="alert">{error}</div>}
           <section className="capture-library">

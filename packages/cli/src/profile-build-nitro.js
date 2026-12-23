@@ -1,10 +1,12 @@
-// `tracesift profile build --platform nitro`: a profiling build of a NitroUI app on the iOS simulator
-// or a wired iPhone. NitroUI builds through `nitro-ui ios`, which is asked only to build; the app is
-// then armed, installed and launched here, the way profile-build.js does it for React Native.
-import { access, copyFile, mkdir, readdir, stat } from 'node:fs/promises';
+// `tracesift profile build --platform nitro`: a profiling build of a NitroUI app on the iOS simulator, a wired
+// iPhone, or an Android emulator or device. NitroUI builds through `nitro-ui ios` or `nitro-ui android`, which are
+// asked only to build; the app is then armed, installed and launched here, the way profile-build.js does it for
+// React Native.
+import { access, copyFile, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
+import { deviceNitroAbi, listAndroidDevices, resolveAdb, reverseAdbPort } from './android-devices.js';
 import { capture, listPhysicalIosDevices, matchPhysicalDevice } from './ios-devices.js';
 import {
   detectPackageManager, mapIsStale, PROFILER_PLIST_KEY, PROFILER_PLIST_PORT_KEY,
@@ -15,6 +17,14 @@ import { DEFAULT_PROFILER_PORT } from './rn-profiler-link.js';
 export const NITRO_PROFILER_PACKAGE = '@callstack/tracesift-profiler-nitro';
 /** Where the built app's source map is kept, under the app root. `.nitro/` is NitroUI's own, git-ignored output. */
 export const NITRO_SOURCE_MAP_PATH = join('.nitro', 'tracesift', 'main.hbc.map');
+/** NitroUI's Android build and what it leaves behind, under the app root. */
+export const NITRO_ANDROID_APK_METADATA = join('.nitro', 'android', 'apks', 'release.json');
+export const NITRO_ANDROID_SOURCE_MAP = join('.nitro', 'android', 'runtime-build', 'generated', 'nitroUI', 'sourcemaps', 'release', 'main.hbc.map');
+
+/** The system property that arms the profiler link in one Android app. Per package, so it never turns on another app's. */
+export function androidGateProperty(applicationId) {
+  return `debug.tracesift.${applicationId}`;
+}
 
 async function exists(path) {
   try { await access(path, constants.F_OK); return true; } catch { return false; }
@@ -59,6 +69,110 @@ async function builtApps(root, configuration, sdk) {
   return entries.map((entry) => join(products, entry));
 }
 
+/** The one ABI-matching APK in NitroUI's `release.json`, and the application id it names. A universal APK has no ABI
+ * filter and matches any device. */
+export async function readNitroApk(root, abi) {
+  const path = join(root, NITRO_ANDROID_APK_METADATA);
+  let metadata;
+  try {
+    metadata = JSON.parse(await readFile(path, 'utf8'));
+  } catch (error) {
+    throw new Error(`The build finished but left no APK metadata at ${path}: ${error.message}`);
+  }
+  const matches = (Array.isArray(metadata.elements) ? metadata.elements : []).filter((element) => element.outputFile
+    && (element.filters ?? []).every((filter) => filter.type === 'ABI' && filter.identifier === abi));
+  if (!metadata.applicationId || matches.length !== 1) {
+    throw new Error(`${path} must name an applicationId and exactly one APK for ${abi}.`);
+  }
+  return { applicationId: metadata.applicationId, apkPath: resolve(dirname(path), matches[0].outputFile) };
+}
+
+/** Where a build goes: an Android device, or iOS. `--os` settles it; otherwise the device named, or what is attached. */
+export async function resolveNitroTarget(options, execCapture) {
+  const android = async () => (await listAndroidDevices(execCapture)).filter((entry) => entry.note === 'emulator' || entry.note === 'USB');
+  const simulators = async () => {
+    try {
+      const booted = JSON.parse(await execCapture('xcrun', ['simctl', 'list', 'devices', 'booted', '--json']));
+      return Object.values(booted.devices ?? {}).flat();
+    } catch {
+      return [];
+    }
+  };
+  if (options.os && options.os !== 'android' && options.os !== 'ios') throw new Error('--os must be android or ios.');
+  if (options.os === 'ios') return { os: 'ios' };
+  if (options.os === 'android' || options.device) {
+    const devices = await android();
+    if (options.device) {
+      if (devices.some((entry) => entry.id === options.device)) return { os: 'android', serial: options.device };
+      if (options.os === 'android') throw new Error(`${options.device} is not an attached Android device. Run adb devices.`);
+      return { os: 'ios' };
+    }
+    if (devices.length !== 1) {
+      throw new Error(devices.length === 0 ? 'No Android device or emulator is attached. Start one, or pass --device <serial>.' : 'More than one Android device is attached. Pass --device <serial>.');
+    }
+    return { os: 'android', serial: devices[0].id };
+  }
+  const devices = await android();
+  if (devices.length === 0) return { os: 'ios' };
+  if ((await simulators()).length > 0) {
+    throw new Error('An iOS simulator and an Android device are both attached. Pass --os android or --os ios, or --device <udid|serial>.');
+  }
+  if (devices.length > 1) throw new Error('More than one Android device is attached. Pass --device <serial>.');
+  return { os: 'android', serial: devices[0].id };
+}
+
+/** Build, arm, install and launch a profiling build of a NitroUI app on an Android emulator or device. */
+async function profileBuildAndroid({ options, root, cli, serial, port, exec, execCapture }) {
+  const abi = await deviceNitroAbi(serial, execCapture);
+  // The map is written early in a build and the APK minutes later, so its age says nothing. Removing the previous one
+  // before building makes its existence mean this build wrote it.
+  await rm(join(root, NITRO_ANDROID_SOURCE_MAP), { force: true });
+  console.log(`Building the app (Release, ${abi}) for ${serial} with nitro-ui.`);
+  await exec(cli, ['android', '--release', '--build-only', '--abi', abi], { cwd: root });
+
+  const { applicationId, apkPath } = await readNitroApk(root, abi);
+
+  // Checked before anything is installed: without the map every frame is a bytecode offset.
+  const builtMap = join(root, NITRO_ANDROID_SOURCE_MAP);
+  if (!await exists(builtMap)) {
+    throw new Error(`The build left no main.hbc.map at ${builtMap}. Without it every frame in a profile is a bytecode offset.`);
+  }
+  const sourceMap = join(root, NITRO_SOURCE_MAP_PATH);
+  await mkdir(join(sourceMap, '..'), { recursive: true });
+  await copyFile(builtMap, sourceMap);
+
+  // Not plain `adb`: started by the desktop app we have launchd's PATH, which has no platform-tools on it.
+  const adb = await resolveAdb();
+  const device = ['-s', serial];
+  console.log(`Installing ${applicationId}.`);
+  await exec(adb, [...device, 'install', '-r', apkPath]);
+
+  // Per package, so no other app's link turns on. The port is always written: a custom one from an earlier run would
+  // otherwise outlive it.
+  const property = androidGateProperty(applicationId);
+  await exec(adb, [...device, 'shell', 'setprop', property, '1']);
+  await exec(adb, [...device, 'shell', 'setprop', `${property}.port`, port === DEFAULT_PROFILER_PORT ? '""' : String(port)]);
+  console.log(`Armed ${property} on the device; your project is unchanged. It lasts until the device reboots.`);
+
+  // Without this the app's localhost is the device's own, and it dials into nothing.
+  await reverseAdbPort(serial, port, exec);
+  console.log(`Reversed port ${port}, so the app reaches this machine on localhost.`);
+
+  if (options.launch !== false) {
+    const resolved = await execCapture(adb, [...device, 'shell', 'cmd', 'package', 'resolve-activity', '--brief', applicationId]);
+    const component = resolved.trim().split('\n').map((line) => line.trim()).filter((line) => line.includes('/')).pop();
+    if (component) {
+      await exec(adb, [...device, 'shell', 'am', 'start', '-n', component]);
+      console.log(`Launched ${component}.`);
+    }
+  }
+
+  console.log('');
+  console.log('Ready. Record it with:');
+  console.log(`  tracesift record start --platform nitro --device ${serial}`);
+  return { applicationId, apkPath, sourceMap, staleMap: false, port, target: 'android', serial, abi };
+}
+
 /** Build, arm, install and launch a profiling build of a NitroUI app. */
 export async function profileBuildNitro(options) {
   const exec = options.exec;
@@ -86,6 +200,11 @@ export async function profileBuildNitro(options) {
     const manager = await detectPackageManager(root);
     console.log(`Adding ${NITRO_PROFILER_PACKAGE} as a dependency with ${manager}.`);
     await exec(manager, nitroInstallArgs(manager), { cwd: root });
+  }
+
+  const target = await resolveNitroTarget(options, execCapture);
+  if (target.os === 'android') {
+    return profileBuildAndroid({ options, root, cli, serial: target.serial, port, exec, execCapture });
   }
 
   // The target decides the sdk and the destination: the booted simulator unless a device is named.

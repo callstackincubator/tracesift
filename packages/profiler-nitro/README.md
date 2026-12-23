@@ -1,6 +1,6 @@
 # @callstack/tracesift-profiler-nitro
 
-Record a Hermes CPU profile from a [NitroUI](https://github.com/callstackincubator/react-nitro) (react-nitro) app, with tracesift. **iOS only for now.**
+Record a Hermes CPU profile from a [NitroUI](https://github.com/callstackincubator/react-nitro) (react-nitro) app, with tracesift, on iOS and Android.
 
 NitroUI runs JavaScript on Static Hermes with no React Native and no Chrome DevTools protocol in any build, so neither of tracesift's React Native routes (Metro/CDP, `@callstack/tracesift-profiler`) can reach it. This package is a NitroUI native module that drives Hermes' sampling profiler directly and dials the tracesift CLI over the same in-app TCP link, in debug and release builds alike.
 
@@ -13,7 +13,7 @@ cd /path/to/react-nitro
 git apply /path/to/tracesift/packages/profiler-nitro/patches/nitro-ui-runtime-enable-sample-profiling.patch
 ```
 
-It is one line per platform (`JSRuntime.cpp` for iOS, `AndroidRuntime.cpp` for the Android follow-up). Without it, `tracesift record` fails with "returned an empty profile".
+It is one line per platform: `JSRuntime.cpp` for iOS and `AndroidRuntime.cpp` for Android. No NitroUI release has either line yet, 0.7.0 included, so apply both hunks. In an app that installs `nitro-ui-runtime` from npm, patch the package itself (for example with `bun patch nitro-ui-runtime`), using the same two hunks with paths relative to the package (`Sources/NitroUIRuntimeCoreCxx/JSRuntime.cpp`, `android/src/main/cpp/AndroidRuntime.cpp`). If only the iOS hunk is applied, Android recordings fail with "returned an empty profile".
 
 ## Use it
 
@@ -29,6 +29,35 @@ npx tracesift record stop
 `profile build --platform nitro` adds this package as a dependency, runs `nitro-ui ios --release --build-only`, keeps the build's `main.hbc.map` at `.nitro/tracesift/main.hbc.map`, arms the **built app's** Info.plist (your project is unchanged) and installs it. Pass `--device <udid|name>` for a booted simulator or a wired iPhone.
 
 The module starts itself at launch through NitroUI's `nitroUI.ios.appInitializer`; there is nothing to import.
+
+## Android
+
+Same commands, from the app root, with an emulator or a USB device attached:
+
+```bash
+npx tracesift profile build --platform nitro --device <adb serial>   # Release build, armed, installed, launched
+npx tracesift record start --platform nitro --device <adb serial>
+npx tracesift record stop
+```
+
+`profile build` runs `nitro-ui android --release --build-only --abi <abi>` (the ABI the device reports in `ro.product.cpu.abi`: `arm64-v8a` or `x86_64`), keeps the build's `main.hbc.map` at `.nitro/tracesift/main.hbc.map`, installs the APK, arms the link, runs `adb reverse tcp:8089 tcp:8089` and launches the app. With an iOS simulator and an Android device both attached, pass `--os android` or `--device <serial>`.
+
+The module starts itself at launch through NitroUI's `nitroUI.android.activityInitializer`. NitroUI calls that for every Activity, so the link starts once per process and keeps its socket open when an Activity is recreated, for example on rotation.
+
+**The gate (Android).** First match wins:
+
+1. `debug.tracesift.<package>` = `0` → **off**.
+2. `debug.tracesift.<package>` = `1` → on. The port is in `debug.tracesift.<package>.port` (default 8089). `profile build` sets both:
+   `adb shell setprop debug.tracesift.com.example.app 1`
+3. A Debug run → on: a debuggable app (a Release APK is never debuggable).
+
+The property is per package, so it never turns on another app's link, and it lasts until the device reboots. A plain Release build has none of these and opens no socket. `adb logcat -s TracesiftProfiler` names the rule that applied.
+
+**Keep the app in the foreground.** Android freezes a backgrounded process, and a frozen app cannot answer `record stop`. Leaving the app (for example the back key on the first screen) during a recording ends it with "The app did not finish sending the profile in time".
+
+**Debug symbolication.** An emulator reports the dev server as `10.0.2.2`; the CLI rewrites it to `localhost` before calling `/symbolicate`.
+
+**Checks.** `npm test` in this package runs a host test of the shared C++ protocol core (`test/run.sh`). On a device, after `profile build`, confirm: `adb logcat -s TracesiftProfiler` shows `profiling enabled`, `tracesift record targets --platform nitro` lists the app, and a recording that spans a rotation still stops with a profile.
 
 ## Debug
 
@@ -50,7 +79,7 @@ The link starts when, checked in this order (first match wins):
 3. Info.plist `TracesiftProfilingEnabled = true` → on. `profile build` sets it in the built Release app only.
 4. A Debug run → on: no embedded `main.hbc` and `-NitroUIDevServerURL` set, which `nitro-ui ios` passes in Debug only.
 
-A plain Release build (`nitro-ui ios --release`) has none of these and opens no socket. The log line `[TracesiftProfiler] profiling enabled by …` names the rule.
+A plain Release build (`nitro-ui ios --release`) has none of these and opens no socket. (Android has its own gate, below.) The log line `[TracesiftProfiler] profiling enabled by …` names the rule.
 
 ## Symbolication
 
@@ -59,16 +88,17 @@ A plain Release build (`nitro-ui ios --release`) has none of these and opens no 
 | Release | `main.hbc.map`, written by NitroUI's Xcode phase. `profile build` keeps a copy at `.nitro/tracesift/main.hbc.map`; otherwise pass `--source-map <path>`. |
 | Debug | The dev server (`nitro-ui start`) holds the maps in memory; frames are resolved by POSTing them to its `/symbolicate` route. |
 
-Release frames are reported by Hermes at bytecode positions in `app:///main.hbc` and resolved through the map. The bundler's module-initialiser wrappers (`init_<Module>`) have no original position and stay as bytecode offsets, so a release capture is `partial` by design.
+Release frames are reported by Hermes at bytecode positions in `app:///main.hbc` on iOS and `main.js` on Android and resolved through the map. The bundler's module-initialiser wrappers (`init_<Module>`) have no original position and stay as bytecode offsets, so a release capture is `partial` by design.
 
 ## What a profile contains
 
+- Hermes has one sampler per process. Sentry profiling, the react-nitro example's `HermesProfiler` screen or a second link would empty or corrupt the dump.
 - The sampler covers the thread NitroUI's JS runs on: the main thread. Native UI work is not in the profile, same as React Native.
 - React, the renderer and NitroUI core are compiled to native code with `shermes` in release, so they do not appear as JS frames; time spent in them is attributed to the calling app function or to `[HostFunction] <name>`, a Nitro native call.
 - `[HostFunction] …` and `[Native] …` frames are classified as native.
 
 ## Limits
 
-- iOS simulator and wired iPhone only; Android is a follow-up (the patch already covers the runtime side).
+- iOS simulator, wired iPhone, Android emulator and Android device over USB.
 - NitroUI is pre-1.0 and `nitro-core` ships nightlies. Tested against NitroUI 0.7.0 on `main` with the patch above.
 - A Debug build run from Xcode without the dev server ships plain `main.js` and no map; it records, but frames cannot be symbolicated.

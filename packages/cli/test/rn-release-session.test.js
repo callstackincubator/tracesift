@@ -226,6 +226,29 @@ test('an iOS capture never takes the Android map that sits beside it on disk', a
   assert.match(android.retained[0].sourceMapUrl, /index\.android\.bundle\.map$/);
 });
 
+test('a NitroUI capture takes the map built for its own platform', async (t) => {
+  const directory = await temporaryDirectory(t);
+  const androidDir = join(directory, '.nitro/android/runtime-build/generated/nitroUI/sourcemaps/release');
+  await mkdir(androidDir, { recursive: true });
+  await mkdir(join(directory, '.nitro/tracesift'), { recursive: true });
+  const androidMap = JSON.stringify({ version: 3, sources: ['android.ts'], names: [], mappings: '' });
+  const iosMap = JSON.stringify({ version: 3, sources: ['ios.ts'], names: [], mappings: '' });
+  await writeFile(join(androidDir, 'main.hbc.map'), androidMap);
+  // An earlier iOS profile build left its map at the shared path.
+  await writeFile(join(directory, '.nitro/tracesift/main.hbc.map'), iosMap);
+
+  const android = await loadReleaseSourceMap({ bundleUrl: 'main.js', platform: 'android', framework: 'nitro', cwd: directory });
+  assert.deepEqual(android.retained[0].sourceMap.sources, ['android.ts']);
+  const ios = await loadReleaseSourceMap({ bundleUrl: 'app:///main.hbc', platform: 'ios', framework: 'nitro', cwd: directory });
+  assert.deepEqual(ios.retained[0].sourceMap.sources, ['ios.ts']);
+
+  // Then an Android profile build copied its map over the iOS one: iOS has no map now.
+  await writeFile(join(directory, '.nitro/tracesift/main.hbc.map'), androidMap);
+  const stale = await loadReleaseSourceMap({ bundleUrl: 'app:///main.hbc', platform: 'ios', framework: 'nitro', cwd: directory });
+  assert.deepEqual(stale.retained, []);
+  assert.match(stale.warnings.join('\n'), /no source map was found/);
+});
+
 const NITRO_HELLO = { type: 'hello', app: 'com.example.nitro', platform: 'ios', bundle: 'app:///main.hbc', framework: 'nitro', device: 'iPhone 17 Pro' };
 
 test('a NitroUI app is recorded as a NitroUI target and its map is read from --source-map', async (t) => {
