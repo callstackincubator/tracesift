@@ -75,6 +75,16 @@ const path = await stopProfiling(); // a Hermes sampling profile on the device
 
 Hermes clears its buffer as it dumps, so each profile can be collected exactly once.
 
+## One sampling profiler per app
+
+Hermes has a single sampling profiler per process, and anything in the app can drive it. If another
+library starts, stops or dumps it while you record — an error-monitoring SDK with JavaScript profiling
+on (for example Sentry with `profilesSampleRate` above 0, which resets and collects it on every
+profiled transaction), another profiling package, or your own `HermesSamplingProfiler` calls — the
+recording comes back with no samples or with a gap. It shows up as recordings of taps and screen
+changes failing while idle or scroll-only recordings work. Turn the other profiler off in the build you
+record with.
+
 ## Status
 
 Android, the iOS simulator and USB-attached iPhones.

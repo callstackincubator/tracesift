@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { parseTraceryProfile, traceryToCpuProfile } from '../src/hermes-profile.js';
+import { EMPTY_PROFILE_MESSAGE, parseTraceryProfile, traceryToCpuProfile } from '../src/hermes-profile.js';
 import { cpuProfileToTraceEvents } from '../src/record-rn-session.js';
 
 const BUNDLE = 'index.android.bundle';
@@ -156,4 +156,10 @@ test('a sample whose stack is only the root is idle, so it ends a task rather th
   assert.ok(idle, 'an (idle) node was added');
   assert.equal(idle.parent, 1);
   assert.deepEqual(profile.samples, [3, idle.id, idle.id]);
+});
+
+test('an empty profile names the shared sampler as a cause, not only a short recording', () => {
+  assert.throws(() => traceryToCpuProfile({ samples: [], stackFrames: {} }), (error) => error.message === EMPTY_PROFILE_MESSAGE);
+  assert.match(EMPTY_PROFILE_MESSAGE, /one sampling profiler per app/);
+  assert.match(EMPTY_PROFILE_MESSAGE, /record for longer/);
 });
