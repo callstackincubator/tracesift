@@ -1,6 +1,6 @@
 // Choosing between the two React Native capture routes.
 import { defaultMetroOrigin, metroTargets, parseMetroOrigin, selectMetroTarget } from './metro.js';
-import { reverseAndroidDevices } from './android-devices.js';
+import { reserveAndroidDevice, reverseAndroidDevices } from './android-devices.js';
 import { awaitProfilerApp, DEFAULT_PROFILER_PORT, isAndroidNitroApp, isNitroApp, noAppConnectedMessage, RELEASE_TARGET_PREFIX, releaseSelection } from './rn-profiler-link.js';
 import { errorText } from './record-common.js';
 import { writeRecordState } from './record-state.js';
@@ -18,14 +18,12 @@ export async function runRnAnyRecording(options) {
   // NitroUI has no inspector in any build, so it is only ever the in-app link, and only a NitroUI app will do.
   const nitro = options.platform === 'nitro';
   if (nitro) {
-    // An Android app reaches this machine through `adb reverse`; the profile build set it up, and a device that
-    // was unplugged or restarted since has lost it. Redoing it is harmless.
-    const reversed = await (options.reverseAndroid ?? reverseAndroidDevices)(port, { device: options.device }).catch(() => []);
-    // `--device <serial>` naming an Android device means that device's app, and no other.
-    const androidOnly = Boolean(options.device) && reversed.includes(options.device);
-    const chosenAccept = selection.accept;
-    selection.accept = (hello, origin) => (androidOnly ? isAndroidNitroApp(hello, origin) : isNitroApp(hello))
-      && (!chosenAccept || chosenAccept(hello, origin));
+    try {
+      await selectNitroDevice(options, port, selection);
+    } catch (error) {
+      await writeFailedState(options, port, nitro, error);
+      throw error;
+    }
   }
 
   // The listener goes up first so an app that is already retrying its dial is
@@ -55,19 +53,7 @@ export async function runRnAnyRecording(options) {
   try {
     link = await Promise.race([pending, deadline]);
   } catch (error) {
-    // Neither recorder ever started, so neither has written a record state.
-    // Without one `record start` waits out its own budget and reports a
-    // timeout in place of the reason collected here.
-    await writeRecordState(options.home, {
-      apiVersion: 1,
-      pid: process.pid,
-      mode: 'local',
-      state: 'failed',
-      startedAt: Date.now(),
-      url: `http://127.0.0.1:${port}`,
-      targetLabel: nitro ? 'NitroUI app' : 'React Native app',
-      error: errorText(error),
-    }).catch(() => undefined);
+    await writeFailedState(options, port, nitro, error);
     throw error;
   } finally {
     clearTimeout(timer);
@@ -76,6 +62,54 @@ export async function runRnAnyRecording(options) {
 
   const { runRnReleaseRecording } = await import('./rn-release-session.js');
   return runRnReleaseRecording({ ...options, link });
+}
+
+/** Narrow a NitroUI recording to NitroUI apps and, when `--device` names an Android device, to that device's app. */
+async function selectNitroDevice(options, port, selection) {
+  let android = false;
+  if (options.device) {
+    // Every Android app reaches this machine as the same loopback connection, so the requested device is told apart
+    // by being the only one with the port reversed. False when `--device` is not an Android serial.
+    android = await (options.reserveAndroid ?? reserveAndroidDevice)(port, options.device);
+    // Not attached over adb: an iOS device, or a device that is gone, whose app no other app may stand in for.
+    if (!android && !await (options.isIosDevice ?? isIosDevice)(options.device)) {
+      throw new Error(`${options.device} is not an attached Android device, a booted simulator or a connected iPhone. Check \`adb devices\`.`);
+    }
+  } else {
+    // An Android app reaches this machine through `adb reverse`; the profile build set it up, and a device that
+    // was unplugged or restarted since has lost it. Redoing it is harmless.
+    const reversed = await (options.reverseAndroid ?? reverseAndroidDevices)(port).catch(() => []);
+    // `release:android-2` is only a position in a listing; with several devices it would take whichever dials first.
+    if (/^release:android(-\d+)?$/.test(options.targetId ?? '') && reversed.length > 1) {
+      throw new Error('More than one Android device is attached, and their apps cannot be told apart by target id. Pass --device <serial>.');
+    }
+  }
+  const chosenAccept = selection.accept;
+  selection.accept = (hello, origin) => (android ? isAndroidNitroApp(hello, origin) : isNitroApp(hello))
+    && (!chosenAccept || chosenAccept(hello, origin));
+}
+
+/** Whether `device` names a booted simulator (by id or name) or a connected iPhone. */
+async function isIosDevice(device) {
+  const { listBootedSimulators, listTunnelDevices } = await import('./ios-devices.js');
+  const [simulators, phones] = await Promise.all([listBootedSimulators().catch(() => []), listTunnelDevices().catch(() => [])]);
+  return simulators.some((simulator) => simulator.id === device || simulator.name === device)
+    || phones.some((phone) => phone.udid === device);
+}
+
+/** Neither recorder ever started, so neither has written a record state. Without one `record start` waits out its
+ * own budget and reports a timeout in place of the reason collected here. */
+function writeFailedState(options, port, nitro, error) {
+  return writeRecordState(options.home, {
+    apiVersion: 1,
+    pid: process.pid,
+    mode: 'local',
+    state: 'failed',
+    startedAt: Date.now(),
+    url: `http://127.0.0.1:${port}`,
+    targetLabel: nitro ? 'NitroUI app' : 'React Native app',
+    error: errorText(error),
+  }).catch(() => undefined);
 }
 
 /** Is there a debug build on Metro we can attach to? */

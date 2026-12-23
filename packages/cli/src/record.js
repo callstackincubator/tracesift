@@ -99,7 +99,7 @@ async function nitroTargets(options) {
   const port = options.profilerPort ?? DEFAULT_PROFILER_PORT;
   // Android apps dial 127.0.0.1 on the device, which only reaches this machine through `adb reverse`.
   const { reverseAndroidDevices } = await import('./android-devices.js');
-  await (options.reverseAndroid ?? reverseAndroidDevices)(port).catch(() => []);
+  const reversed = await (options.reverseAndroid ?? reverseAndroidDevices)(port).catch(() => []);
   const apps = (await (options.discoverApps ?? discoverProfilerApps)({ port })).filter(({ hello }) => isNitroApp(hello));
   if (apps.length === 0) {
     const error = new Error(noAppConnectedMessage(null, port, 'nitro'));
@@ -120,9 +120,15 @@ async function nitroTargets(options) {
     if (target.appId) console.log(`    app      ${target.appId}`);
     console.log(`    target   ${target.id}`);
   }
-  console.log(targets.length > 1
-    ? '\nRecord one with: tracesift record start --platform nitro --target-id <id>'
-    : '\nRecord it with: tracesift record start --platform nitro');
+  // Every Android app arrives over `adb reverse` as the same loopback connection, so only the serial tells them apart,
+  // and two apps on identical devices answer with the same hello and are listed once.
+  if (reversed.length > 1) {
+    console.log(`\nMore than one Android device is attached (${reversed.join(', ')}). Record an Android app with: tracesift record start --platform nitro --device <serial>`);
+  } else {
+    console.log(targets.length > 1
+      ? '\nRecord one with: tracesift record start --platform nitro --target-id <id>'
+      : '\nRecord it with: tracesift record start --platform nitro');
+  }
   return targets;
 }
 

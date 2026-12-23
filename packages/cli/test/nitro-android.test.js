@@ -4,10 +4,11 @@ import { basename, join } from 'node:path';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
-import { deviceNitroAbi, reverseAndroidDevices } from '../src/android-devices.js';
+import { deviceNitroAbi, reserveAndroidDevice, reverseAndroidDevices } from '../src/android-devices.js';
 import { reachableDevServer, symbolicateNitroDevProfile } from '../src/nitro-dev-symbolicate.js';
 import { androidGateProperty, profileBuildNitro, readNitroApk, resolveNitroTarget } from '../src/profile-build-nitro.js';
 import { isAndroidNitroApp, noAppConnectedMessage } from '../src/rn-profiler-link.js';
+import { runRnAnyRecording } from '../src/record-rn.js';
 
 const PACKAGE = 'com.margelo.nitroui.example';
 
@@ -75,6 +76,41 @@ test('adb reverse runs on every ready device, or only the one named', async () =
   calls.length = 0;
   assert.deepEqual(await reverseAndroidDevices(9000, { device: 'R5CT', execCapture, listDevices }), ['R5CT']);
   assert.deepEqual(calls, ['-s R5CT reverse tcp:9000 tcp:9000']);
+});
+
+test('reserving a device reverses the port there and takes it back from every other device', async () => {
+  const calls = [];
+  const listDevices = async () => [
+    { id: 'emulator-5554', note: 'emulator' }, { id: 'R5CT', note: 'USB' }, { id: 'ZZ', note: 'offline — reconnect it' },
+  ];
+  const execCapture = async (_adb, args) => { calls.push(args.join(' ')); return ''; };
+  assert.equal(await reserveAndroidDevice(8089, 'R5CT', { execCapture, listDevices }), true);
+  assert.deepEqual(calls, ['-s R5CT reverse tcp:8089 tcp:8089', '-s emulator-5554 reverse --remove tcp:8089']);
+
+  assert.equal(await reserveAndroidDevice(8089, 'iPhone-UDID', { execCapture, listDevices }), false);
+  await assert.rejects(reserveAndroidDevice(8089, 'ZZ', { execCapture, listDevices }), /ZZ is not ready: offline/);
+  const refuses = async () => { throw new Error('device offline'); };
+  await assert.rejects(reserveAndroidDevice(8089, 'R5CT', { execCapture: refuses, listDevices }), /adb reverse tcp:8089 tcp:8089 failed on R5CT: device offline/);
+});
+
+test('a NitroUI recording fails, rather than taking another app, when its Android device cannot be reached', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'tracesift-nitro-record-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const reserveAndroid = async () => { throw new Error('emulator-5554 is not ready: offline — reconnect it.'); };
+  await assert.rejects(runRnAnyRecording({ home, platform: 'nitro', device: 'emulator-5554', reserveAndroid }), /not ready/);
+  assert.match(JSON.parse(await readFile(join(home, 'record.json'), 'utf8')).error, /not ready/);
+
+  // A serial adb no longer lists is not an iOS device either: fail rather than take whichever app dials in.
+  await assert.rejects(
+    runRnAnyRecording({ home, platform: 'nitro', device: 'emulator-5556', reserveAndroid: async () => false, isIosDevice: async () => false }),
+    /emulator-5556 is not an attached Android device/,
+  );
+
+  const reverseAndroid = async () => ['emulator-5554', 'R5CT'];
+  await assert.rejects(
+    runRnAnyRecording({ home, platform: 'nitro', targetId: 'release:android-2', reverseAndroid }),
+    /More than one Android device.*--device <serial>/,
+  );
 });
 
 /** A NitroUI app root with the files `nitro-ui android --release --build-only` leaves behind. */
