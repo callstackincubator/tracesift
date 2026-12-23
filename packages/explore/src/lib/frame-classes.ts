@@ -23,7 +23,7 @@
 
 import { ANONYMOUS_NAMES, SYNTHETIC_CALL_NAMES, TRANSPARENT_NAMES, isMeaningfulFrame } from "./frame-names.ts";
 import { isFrameworkInternalFrame } from "./framework-frames.ts";
-import { isReadableSourcePath } from "./source-location.ts";
+import { isBundleUrl, isReadableSourcePath } from "./source-location.ts";
 import type { CdpCallFrame } from "./js-profiler-types.ts";
 
 export type FrameClass = "app" | "library" | "framework" | "native" | "anonymous";
@@ -62,9 +62,6 @@ function isVendorChunkUrl(url: string): boolean {
  * its URL says nothing about either. Frames carrying one are exactly the
  * residue the model call exists to resolve.
  */
-/** Metro bundle URLs may include parameters after a slash instead of a query. */
-const BUNDLE_URL = /\.(?:(?:js)?bundle|min\.js)(?:[?#/]|$)/i;
-
 /** Schemes that name no file on disk: engine internals, extensions, eval'd code. */
 const VIRTUAL_SCHEME = /^(?:node|extensions|chrome|chrome-extension|v8|evalmachine|blob|data):/i;
 
@@ -118,7 +115,7 @@ export function classifyByRule(frame: CdpCallFrame, codeSplit = false): FrameCla
   // code. Release builds inline named helpers into the arrow that calls them,
   // so the sampled frame is the anonymous caller. A bundle-only URL is not a
   // readable path and stays residue.
-  if (ANONYMOUS_NAMES.has(name)) return isReadableSourcePath(url) ? "app" : "anonymous";
+  if (ANONYMOUS_NAMES.has(name)) return isReadableSourcePath(url) && !isBundleUrl(url) ? "app" : "anonymous";
   // No URL means the engine, with one exception: the call wrappers V8 parks at
   // the boundary between native and JavaScript name a real call the product
   // made, not work the engine did on its own account.
@@ -131,7 +128,7 @@ export function classifyByRule(frame: CdpCallFrame, codeSplit = false): FrameCla
   // otherwise promote lodash to a feature boundary. The name must still carry
   // meaning: the same chunk holds mangled identifiers that would head a card
   // as `l` or `t.A`, and those stay residue.
-  if (BUNDLE_URL.test(url)) {
+  if (isBundleUrl(url)) {
     return codeSplit && !isVendorChunkUrl(url) && isMeaningfulFrame(frame) ? "app" : undefined;
   }
   // A path a developer could open, outside `node_modules`, is their own code.

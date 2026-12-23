@@ -136,3 +136,10 @@ test('an unnamed function in a file a developer can open is their own code', () 
   assert.equal(classifyByRule(frame('(anonymous)', 'http://localhost:8081/index.bundle')), 'anonymous');
   assert.equal(classifyByRule(frame('(anonymous)', '')), 'anonymous');
 });
+
+test('an anonymous frame in a minified bundle is not application source', async () => {
+  const { isLocatedAnonymousFrame } = await import('../src/lib/frame-names.ts');
+  const frame = { functionName: '', scriptId: '1', url: 'https://example.com/main.min.js', lineNumber: 1, columnNumber: 2 };
+  assert.equal(isLocatedAnonymousFrame(frame), false);
+  assert.equal(classifyByRule(frame), 'anonymous');
+});

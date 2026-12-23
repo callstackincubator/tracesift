@@ -708,6 +708,39 @@ test('named frames under an unnamed handler stay the boundaries; the handler kee
   assert.equal(handler.inside, undefined);
 });
 
+test('a split handler reports its call count and longest call from the samples it owns', () => {
+  // One 200 ms call: 160 ms of it in a named child, 40 ms its own. Counted over the whole task the handler would
+  // claim a 200 ms longest call against a 40 ms total.
+  const tree = [
+    node(0, '(root)', [1], ''),
+    node(1, '', [2], 'src/screens/ComputeScreen.tsx', 8),
+    node(2, 'fib', [], 'src/work.ts', 3),
+  ];
+  const samples = [...Array(80).fill(2), ...Array(20).fill(1), ...Array(80).fill(2), ...Array(20).fill(1)];
+  const raw = attachMeasuredTasks(profile(tree, samples), [{ ts: 1000, dur: 200_000 }]);
+  const [card] = cardsFor(raw, 400, ruleClassTable(tree.map((entry) => entry.callFrame))).cards;
+  const handler = card.boundaryFrames.find((frame) => frame.name === 'ComputeScreen.tsx:9');
+  assert.equal(handler.totalMs, 40);
+  assert.ok(handler.longestCallMs <= handler.totalMs, `longest ${handler.longestCallMs} > total ${handler.totalMs}`);
+  assert.equal(handler.invocations, 2);
+  assert.equal(handler.longestCallMs, 20);
+});
+
+test('a recursive unnamed handler keeps every occurrence\'s own time in its culprits', () => {
+  // The handler (30 ms own) calls itself (40 ms own): 70 ms in all, and the culprit scope must hold all of it.
+  const tree = [
+    node(0, '(root)', [1], ''),
+    node(1, '', [2], 'src/screens/ComputeScreen.tsx', 8),
+    node(2, '', [], 'src/screens/ComputeScreen.tsx', 8),
+  ];
+  const samples = [...Array(30).fill(1), ...Array(40).fill(2)];
+  const raw = attachMeasuredTasks(profile(tree, samples), [{ ts: 1000, dur: 70_000 }]);
+  const [card] = cardsFor(raw, 400, ruleClassTable(tree.map((entry) => entry.callFrame))).cards;
+  const handler = card.boundaryFrames.find((frame) => frame.name === 'ComputeScreen.tsx:9');
+  assert.equal(handler.totalMs, 70);
+  assert.equal(handler.culprits.find((culprit) => culprit.name === 'ComputeScreen.tsx:9').selfMs, 70);
+});
+
 test('a culprit that lies outside every boundary gets no share of "your code"', () => {
   const culprit = (selfMs) => ({ name: 'fn', selfMs, totalMs: selfMs, invocations: 1, longestCallMs: selfMs });
   const card = (outsideBoundariesMs, selfMs) => ({

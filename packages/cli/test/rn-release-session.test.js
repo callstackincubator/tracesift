@@ -230,20 +230,29 @@ test('a NitroUI capture takes the map built for its own platform', async (t) => 
   const directory = await temporaryDirectory(t);
   const androidDir = join(directory, '.nitro/android/runtime-build/generated/nitroUI/sourcemaps/release');
   await mkdir(androidDir, { recursive: true });
-  await mkdir(join(directory, '.nitro/tracesift'), { recursive: true });
+  await mkdir(join(directory, '.nitro/tracesift/ios'), { recursive: true });
+  await mkdir(join(directory, '.nitro/tracesift/android'), { recursive: true });
   const androidMap = JSON.stringify({ version: 3, sources: ['android.ts'], names: [], mappings: '' });
   const iosMap = JSON.stringify({ version: 3, sources: ['ios.ts'], names: [], mappings: '' });
   await writeFile(join(androidDir, 'main.hbc.map'), androidMap);
-  // An earlier iOS profile build left its map at the shared path.
-  await writeFile(join(directory, '.nitro/tracesift/main.hbc.map'), iosMap);
+  await writeFile(join(directory, '.nitro/tracesift/ios/main.hbc.map'), iosMap);
 
   const android = await loadReleaseSourceMap({ bundleUrl: 'main.js', platform: 'android', framework: 'nitro', cwd: directory });
   assert.deepEqual(android.retained[0].sourceMap.sources, ['android.ts']);
   const ios = await loadReleaseSourceMap({ bundleUrl: 'app:///main.hbc', platform: 'ios', framework: 'nitro', cwd: directory });
   assert.deepEqual(ios.retained[0].sourceMap.sources, ['ios.ts']);
 
-  // Then an Android profile build copied its map over the iOS one: iOS has no map now.
-  await writeFile(join(directory, '.nitro/tracesift/main.hbc.map'), androidMap);
+  // Android falls back to its own retained copy when Gradle's output is gone, never to the iOS one.
+  await rm(join(androidDir, 'main.hbc.map'));
+  const noGradle = await loadReleaseSourceMap({ bundleUrl: 'main.js', platform: 'android', framework: 'nitro', cwd: directory });
+  assert.deepEqual(noGradle.retained, []);
+  assert.match(noGradle.warnings.join('\n'), /no source map was found/);
+  await writeFile(join(directory, '.nitro/tracesift/android/main.hbc.map'), androidMap);
+  const copy = await loadReleaseSourceMap({ bundleUrl: 'main.js', platform: 'android', framework: 'nitro', cwd: directory });
+  assert.deepEqual(copy.retained[0].sourceMap.sources, ['android.ts']);
+
+  // An iOS recording with no iOS map gets none, rather than the Android copy.
+  await rm(join(directory, '.nitro/tracesift/ios/main.hbc.map'));
   const stale = await loadReleaseSourceMap({ bundleUrl: 'app:///main.hbc', platform: 'ios', framework: 'nitro', cwd: directory });
   assert.deepEqual(stale.retained, []);
   assert.match(stale.warnings.join('\n'), /no source map was found/);

@@ -16,7 +16,10 @@ import { DEFAULT_PROFILER_PORT } from './rn-profiler-link.js';
 
 export const NITRO_PROFILER_PACKAGE = '@callstack/tracesift-profiler-nitro';
 /** Where the built app's source map is kept, under the app root. `.nitro/` is NitroUI's own, git-ignored output. */
-export const NITRO_SOURCE_MAP_PATH = join('.nitro', 'tracesift', 'main.hbc.map');
+// One copy per platform: Hermes positions differ between them, so a shared path would let one build's map be
+// attached to the other platform's recording.
+export const NITRO_IOS_SOURCE_MAP_PATH = join('.nitro', 'tracesift', 'ios', 'main.hbc.map');
+export const NITRO_ANDROID_SOURCE_MAP_PATH = join('.nitro', 'tracesift', 'android', 'main.hbc.map');
 /** NitroUI's Android build and what it leaves behind, under the app root. */
 export const NITRO_ANDROID_APK_METADATA = join('.nitro', 'android', 'apks', 'release.json');
 export const NITRO_ANDROID_SOURCE_MAP = join('.nitro', 'android', 'runtime-build', 'generated', 'nitroUI', 'sourcemaps', 'release', 'main.hbc.map');
@@ -137,7 +140,7 @@ async function profileBuildAndroid({ options, root, cli, serial, port, exec, exe
   if (!await exists(builtMap)) {
     throw new Error(`The build left no main.hbc.map at ${builtMap}. Without it every frame in a profile is a bytecode offset.`);
   }
-  const sourceMap = join(root, NITRO_SOURCE_MAP_PATH);
+  const sourceMap = join(root, NITRO_ANDROID_SOURCE_MAP_PATH);
   await mkdir(join(sourceMap, '..'), { recursive: true });
   await copyFile(builtMap, sourceMap);
 
@@ -169,8 +172,13 @@ async function profileBuildAndroid({ options, root, cli, serial, port, exec, exe
 
   console.log('');
   console.log('Ready. Record it with:');
-  console.log(`  tracesift record start --platform nitro --device ${serial}`);
+  console.log(`  tracesift record start --platform nitro --device ${serial}${portFlag(port)}`);
   return { applicationId, apkPath, sourceMap, staleMap: false, port, target: 'android', serial, abi };
+}
+
+/** The flag that points `record start` at a custom profiler port; empty for the default. */
+function portFlag(port) {
+  return port === DEFAULT_PROFILER_PORT ? '' : ` --profiler-port ${port}`;
 }
 
 /** Build, arm, install and launch a profiling build of a NitroUI app. */
@@ -245,7 +253,7 @@ export async function profileBuildNitro(options) {
   if (stale) {
     console.warn(`\nWarning: ${builtMap} (${stale.mapMtime.toISOString()}) is older than the bundle it should describe (${builtBundle}). It may be left over from an earlier build.`);
   }
-  const sourceMap = join(root, NITRO_SOURCE_MAP_PATH);
+  const sourceMap = join(root, NITRO_IOS_SOURCE_MAP_PATH);
   await mkdir(join(sourceMap, '..'), { recursive: true });
   await copyFile(builtMap, sourceMap);
 
@@ -280,6 +288,6 @@ export async function profileBuildNitro(options) {
 
   console.log('');
   console.log('Ready. Record it with:');
-  console.log('  tracesift record start --platform nitro');
+  console.log(`  tracesift record start --platform nitro${portFlag(port)}`);
   return { applicationId: bundleId, appPath, sourceMap, staleMap: Boolean(stale), port, target: physical ? 'device' : 'simulator' };
 }

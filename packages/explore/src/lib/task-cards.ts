@@ -485,10 +485,11 @@ interface BoundaryEntry {
   nodes: CallTreeNode[];
   best: CallTreeNode;
   /**
-   * Subtrees that belong to other entries and must not be counted here: the
-   * named features below an unnamed handler, which are boundaries of their own.
+   * Per occurrence, the subtrees that belong to other entries and must not be counted there: the named features
+   * below an unnamed handler, which are boundaries of their own. Kept apart because a recursive handler is several
+   * occurrences of one key, and an inner occurrence is another's exclusion but its own scope.
    */
-  excluded: CallTreeNode[];
+  excluded: Map<CallTreeNode, CallTreeNode[]>;
   /** Nodes that were split into "named features below" plus this remainder. */
   split: Set<CallTreeNode>;
 }
@@ -508,8 +509,13 @@ const REMAINDER_MIN_MS = 0.05;
 /** Every node of an entry's own: its subtrees, less what other entries claimed. */
 function insideOf(entry: BoundaryEntry): Set<CallTreeNode> {
   const inside = new Set<CallTreeNode>();
-  for (const node of entry.nodes) for (const descendant of preOrder(node)) inside.add(descendant);
-  for (const node of entry.excluded) for (const descendant of preOrder(node)) inside.delete(descendant);
+  for (const node of entry.nodes) {
+    // Each occurrence less its own exclusions, then the union: subtracting after merging would also remove an inner
+    // occurrence's own time when it is what an outer occurrence excluded.
+    const own = new Set(preOrder(node));
+    for (const excluded of entry.excluded.get(node) ?? []) for (const descendant of preOrder(excluded)) own.delete(descendant);
+    for (const descendant of own) inside.add(descendant);
+  }
   return inside;
 }
 
@@ -589,7 +595,7 @@ function mergeEntries(found: readonly Found[]): BoundaryEntry[] {
         selfMs: item.selfMs,
         nodes: [node],
         best: node,
-        excluded: [...item.excluded],
+        excluded: new Map(item.excluded.length > 0 ? [[node, [...item.excluded]]] : []),
         split: new Set(item.split ? [node] : []),
       });
       continue;
@@ -597,7 +603,7 @@ function mergeEntries(found: readonly Found[]): BoundaryEntry[] {
     entry.totalMs += item.totalMs;
     entry.selfMs += item.selfMs;
     entry.nodes.push(node);
-    entry.excluded.push(...item.excluded);
+    if (item.excluded.length > 0) entry.excluded.set(node, [...(entry.excluded.get(node) ?? []), ...item.excluded]);
     if (item.split) entry.split.add(node);
     if (compareByWeight(node, entry.best) < 0) entry.best = node;
   }
@@ -612,10 +618,18 @@ function boundaryEntries(root: CallTreeNode, classes: FrameClassTable): Boundary
 function boundaryFrame(
   entry: BoundaryEntry,
   shapes: Map<string, InvocationShape>,
+  sampleNodes: readonly (CallTreeNode | null)[],
+  weights: readonly number[],
   culprits: BoundaryCulprit[],
   inside: NestedFrame[],
 ): BoundaryFrame {
-  const shape = shapes.get(entry.key);
+  // A split handler's total leaves out its named children, so the task-wide count and longest call, which include
+  // them, would contradict it: counted from the samples the entry owns instead.
+  let shape = shapes.get(entry.key);
+  if (entry.split.size > 0) {
+    const owned = insideOf(entry);
+    shape = invocationShapes(sampleNodes.map((node) => (node && owned.has(node) ? node : null)), weights, (node) => node.key).get(entry.key);
+  }
   const totalMs = round1(entry.totalMs);
   const invocations = shape?.invocations ?? 1;
   const longestCallMs = round1(shape?.longestCallMs ?? entry.totalMs);
@@ -1189,6 +1203,8 @@ function buildCard(
     boundaryFrame(
       entry,
       shapes,
+      tree.sampleNodes ?? [],
+      weights,
       boundaryCulprits(entry, tree.sampleNodes ?? [], weights, classes),
       nestedFrames(entry, tree.sampleNodes ?? [], weights, classes),
     ),

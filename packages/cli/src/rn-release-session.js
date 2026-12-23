@@ -30,7 +30,8 @@ const GRADLE_SOURCE_MAP_PATHS = [
 
 /** Where `profile build --platform nitro` leaves a NitroUI release build's map, and where NitroUI's own
  * Xcode phase writes it for a build made another way is under DERIVED_FILE_DIR, which has no fixed path. */
-const NITRO_PROFILE_MAP = '.nitro/tracesift/main.hbc.map';
+const NITRO_IOS_PROFILE_MAP = '.nitro/tracesift/ios/main.hbc.map';
+const NITRO_ANDROID_PROFILE_MAP = '.nitro/tracesift/android/main.hbc.map';
 // Where NitroUI's Gradle build leaves a Release map. `profile build` copies it to NITRO_PROFILE_MAP.
 const NITRO_ANDROID_MAP = '.nitro/android/runtime-build/generated/nitroUI/sourcemaps/release/main.hbc.map';
 
@@ -98,19 +99,15 @@ async function loadNitroSourceMap({ bundleUrl, platform, sourceMapPath, cwd }) {
 }
 
 /**
- * Where to look for a NitroUI map, for the platform the app reported. `profile build` leaves its map at one path for
- * both platforms, so it may describe the other platform's bundle, and Hermes positions differ per platform: the other
- * platform's map would symbolicate every frame to the wrong place, silently.
+ * Where to look for a NitroUI map, for the platform the app reported. `profile build` keeps one copy per platform,
+ * because Hermes positions differ between them and the other platform's map would symbolicate every frame to the
+ * wrong place, silently. A platform that is not known gets no map.
  */
 async function nitroMapCandidates(platform, cwd) {
-  const profile = resolve(cwd, NITRO_PROFILE_MAP);
-  const android = resolve(cwd, NITRO_ANDROID_MAP);
-  // An Android profile build copies the Gradle map, so the Gradle one is the same or newer.
-  if (platform === 'android') return [android, profile];
-  if (platform !== 'ios') return [profile, android];
-  // A copy of the Android map is an Android profile build's.
-  const [copy, built] = await Promise.all([profile, android].map((path) => readFile(path).catch(() => null)));
-  return copy && built && copy.equals(built) ? [] : [profile];
+  // The Gradle output is the same as or newer than the Android copy.
+  if (platform === 'android') return [resolve(cwd, NITRO_ANDROID_MAP), resolve(cwd, NITRO_ANDROID_PROFILE_MAP)];
+  if (platform === 'ios') return [resolve(cwd, NITRO_IOS_PROFILE_MAP)];
+  return [];
 }
 
 /** The record.json shape both the starting and recording states share. */

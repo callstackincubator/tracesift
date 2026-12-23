@@ -72,8 +72,14 @@ async function selectNitroDevice(options, port, selection) {
     // by being the only one with the port reversed. False when `--device` is not an Android serial.
     android = await (options.reserveAndroid ?? reserveAndroidDevice)(port, options.device);
     // Not attached over adb: an iOS device, or a device that is gone, whose app no other app may stand in for.
-    if (!android && !await (options.isIosDevice ?? isIosDevice)(options.device)) {
-      throw new Error(`${options.device} is not an attached Android device, a booted simulator or a connected iPhone. Check \`adb devices\`.`);
+    if (!android) {
+      const iosKey = await (options.resolveIosDevice ?? resolveIosDevice)(options.device);
+      if (!iosKey) {
+        throw new Error(`${options.device} is not an attached Android device, a booted simulator or a connected iPhone. Check \`adb devices\`.`);
+      }
+      // Narrow to that device's app, so another NitroUI app dialing in first (an Android one, say) is not recorded.
+      // A chosen `release:` target already did.
+      if (!options.targetId?.startsWith(RELEASE_TARGET_PREFIX)) Object.assign(selection, await releaseSelection(`${RELEASE_TARGET_PREFIX}${iosKey}`));
     }
   } else {
     // An Android app reaches this machine through `adb reverse`; the profile build set it up, and a device that
@@ -89,12 +95,13 @@ async function selectNitroDevice(options, port, selection) {
     && (!chosenAccept || chosenAccept(hello, origin));
 }
 
-/** Whether `device` names a booted simulator (by id or name) or a connected iPhone. */
-async function isIosDevice(device) {
+/** The id of the booted simulator (named by id or name) or connected iPhone `device` names, or null. */
+async function resolveIosDevice(device) {
   const { listBootedSimulators, listTunnelDevices } = await import('./ios-devices.js');
   const [simulators, phones] = await Promise.all([listBootedSimulators().catch(() => []), listTunnelDevices().catch(() => [])]);
-  return simulators.some((simulator) => simulator.id === device || simulator.name === device)
-    || phones.some((phone) => phone.udid === device);
+  const simulator = simulators.find((entry) => entry.id === device || entry.name === device);
+  if (simulator) return simulator.id;
+  return phones.find((phone) => phone.udid === device)?.udid ?? null;
 }
 
 /** Neither recorder ever started, so neither has written a record state. Without one `record start` waits out its

@@ -9,7 +9,7 @@
  */
 
 import { isFrameworkInternalFrame } from "./framework-frames.ts";
-import { isReadableSourcePath } from "./source-location.ts";
+import { isBundleUrl, isReadableSourcePath } from "./source-location.ts";
 import type { CdpCallFrame } from "../app/js-profiler/types";
 
 /**
@@ -178,6 +178,7 @@ const DEPENDENCY_PATH = /(?:^|[\\/])node_modules[\\/]/;
 export function isLocatedAnonymousFrame(frame: CdpCallFrame): boolean {
   return ANONYMOUS_NAMES.has(frame.functionName)
     && isReadableSourcePath(frame.url)
+    && !isBundleUrl(frame.url)
     && !DEPENDENCY_PATH.test(frame.url);
 }
 

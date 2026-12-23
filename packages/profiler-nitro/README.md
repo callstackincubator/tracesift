@@ -26,7 +26,7 @@ npx tracesift record start --platform nitro
 npx tracesift record stop
 ```
 
-`profile build --platform nitro` adds this package as a dependency, runs `nitro-ui ios --release --build-only`, keeps the build's `main.hbc.map` at `.nitro/tracesift/main.hbc.map`, arms the **built app's** Info.plist (your project is unchanged) and installs it. Pass `--device <udid|name>` for a booted simulator or a wired iPhone.
+`profile build --platform nitro` adds this package as a dependency, runs `nitro-ui ios --release --build-only`, keeps the build's `main.hbc.map` at `.nitro/tracesift/<ios|android>/main.hbc.map`, arms the **built app's** Info.plist (your project is unchanged) and installs it. Pass `--device <udid|name>` for a booted simulator or a wired iPhone.
 
 The module starts itself at launch through NitroUI's `nitroUI.ios.appInitializer`; there is nothing to import.
 
@@ -40,7 +40,7 @@ npx tracesift record start --platform nitro --device <adb serial>
 npx tracesift record stop
 ```
 
-`profile build` runs `nitro-ui android --release --build-only --abi <abi>` (the ABI the device reports in `ro.product.cpu.abi`: `arm64-v8a` or `x86_64`), keeps the build's `main.hbc.map` at `.nitro/tracesift/main.hbc.map`, installs the APK, arms the link, runs `adb reverse tcp:8089 tcp:8089` and launches the app. With an iOS simulator and an Android device both attached, pass `--os android` or `--device <serial>`.
+`profile build` runs `nitro-ui android --release --build-only --abi <abi>` (the ABI the device reports in `ro.product.cpu.abi`: `arm64-v8a` or `x86_64`), keeps the build's `main.hbc.map` at `.nitro/tracesift/<ios|android>/main.hbc.map`, installs the APK, arms the link, runs `adb reverse tcp:8089 tcp:8089` and launches the app. With an iOS simulator and an Android device both attached, pass `--os android` or `--device <serial>`.
 
 The module starts itself at launch through NitroUI's `nitroUI.android.activityInitializer`. NitroUI calls that for every Activity, so the link starts once per process and keeps its socket open when an Activity is recreated, for example on rotation.
 
@@ -85,7 +85,7 @@ A plain Release build (`nitro-ui ios --release`) has none of these and opens no 
 
 | Build | Where the map comes from |
 |---|---|
-| Release | `main.hbc.map`, written by NitroUI's Xcode phase. `profile build` keeps a copy at `.nitro/tracesift/main.hbc.map`; otherwise pass `--source-map <path>`. |
+| Release | `main.hbc.map`, written by NitroUI's Xcode phase. `profile build` keeps a copy at `.nitro/tracesift/<ios|android>/main.hbc.map`; otherwise pass `--source-map <path>`. |
 | Debug | The dev server (`nitro-ui start`) holds the maps in memory; frames are resolved by POSTing them to its `/symbolicate` route. |
 
 Release frames are reported by Hermes at bytecode positions in `app:///main.hbc` on iOS and `main.js` on Android and resolved through the map. The bundler's module-initialiser wrappers (`init_<Module>`) have no original position and stay as bytecode offsets, so a release capture is `partial` by design.

@@ -23,6 +23,7 @@
     "android",
     "ios",
     "nitrogen",
+    "patches",
     "Package.swift",
     "nitro.json",
     "README.md",

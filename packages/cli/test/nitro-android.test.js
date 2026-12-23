@@ -102,7 +102,7 @@ test('a NitroUI recording fails, rather than taking another app, when its Androi
 
   // A serial adb no longer lists is not an iOS device either: fail rather than take whichever app dials in.
   await assert.rejects(
-    runRnAnyRecording({ home, platform: 'nitro', device: 'emulator-5556', reserveAndroid: async () => false, isIosDevice: async () => false }),
+    runRnAnyRecording({ home, platform: 'nitro', device: 'emulator-5556', reserveAndroid: async () => false, resolveIosDevice: async () => null }),
     /emulator-5556 is not an attached Android device/,
   );
 
@@ -179,7 +179,7 @@ test('profile build for Android runs the whole adb sequence, with the per-packag
     ['adb', '-s', 'emulator-5554', 'reverse', 'tcp:8089', 'tcp:8089'],
     ['adb', '-s', 'emulator-5554', 'shell', 'am', 'start', '-n', `${PACKAGE}/com.margelo.nitroui.example.MainActivity`],
   ]);
-  assert.equal(await readFile(join(root, '.nitro', 'tracesift', 'main.hbc.map'), 'utf8'), '{"version":3}');
+  assert.equal(await readFile(join(root, '.nitro', 'tracesift', 'android', 'main.hbc.map'), 'utf8'), '{"version":3}');
   assert.equal(result.applicationId, PACKAGE);
   assert.equal(result.target, 'android');
   assert.equal(result.abi, 'x86_64');
@@ -225,7 +225,7 @@ test('a source map left by an earlier build is removed first, and a fresh one is
   // The map is older than the APK, as it is in every real build (it is written first, the native build follows).
   const built = fakeAdb({ buildWritesMapFor: root });
   await profileBuildNitro({ projectRoot: root, exec: built.exec, execCapture: built.execCapture, device: 'emulator-5554' });
-  assert.equal(await readFile(join(root, '.nitro', 'tracesift', 'main.hbc.map'), 'utf8'), '{"version":3}');
+  assert.equal(await readFile(join(root, '.nitro', 'tracesift', 'android', 'main.hbc.map'), 'utf8'), '{"version":3}');
   assert.deepEqual(warnings, []);
 });
 
