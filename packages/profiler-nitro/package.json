@@ -1,0 +1,64 @@
+{
+  "name": "@callstack/tracesift-profiler-nitro",
+  "version": "0.7.0",
+  "description": "Record a Hermes CPU profile from a NitroUI app, with tracesift",
+  "license": "MIT",
+  "type": "module",
+  "module": "src/index.ts",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "imports": {
+    "#nitro/*": "./nitrogen/generated/shared/javascript/*.cjs"
+  },
+  "files": [
+    "src",
+    "cpp",
+    "android",
+    "ios",
+    "nitrogen",
+    "patches",
+    "Package.swift",
+    "nitro.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "nitroui",
+    "react-nitro",
+    "ios",
+    "android",
+    "hermes",
+    "profiling",
+    "performance"
+  ],
+  "peerDependencies": {
+    "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8"
+  },
+  "devDependencies": {
+    "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+    "nitrogen": "1.0.0-alpha.nightly.137.gd4793c40b8b8"
+  },
+  "nitroUI": {
+    "ios": {
+      "appInitializer": "TracesiftProfilerStart"
+    },
+    "android": {
+      "activityInitializer": "com.callstack.tracesift.TracesiftProfilerModule"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": "https://github.com/callstackincubator/tracesift.git",
+  "scripts": {
+    "specs": "nitrogen",
+    "test": "sh test/run.sh"
+  }
+}

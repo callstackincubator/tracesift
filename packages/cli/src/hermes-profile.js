@@ -11,11 +11,17 @@ const NAMED_LOCATION = /^(.*)\((.+):(\d+):(\d+)\)$/;
 /** Hermes spells the root `[root]`; the analyzer's idle/root handling wants `(root)`. */
 const ROOT_FUNCTION_NAME = '(root)';
 
+/** What the analyzer calls time the thread spent running nothing; it is what ends a task. */
+const IDLE_FUNCTION_NAME = '(idle)';
+
 /** Parse the bytes a Hermes dump produced. */
-export function parseTraceryProfile(text) {
+export function parseTraceryProfile(text, { framework } = {}) {
   const trimmed = typeof text === 'string' ? text.trim() : '';
   if (trimmed === '') {
-    throw new Error('The app returned an empty profile. Hermes writes nothing when no runtime has the sampling profiler registered — reload the app and record again.');
+    const nitro = framework === 'nitro'
+      ? ' NitroUI creates its Hermes runtime without the sampler unless react-nitro enables sample profiling (`.withEnableSampleProfiling(true)` in createHermesRuntime); see the README of @callstack/tracesift-profiler-nitro.'
+      : '';
+    throw new Error(`The app returned an empty profile. Hermes writes nothing when no runtime has the sampling profiler registered — reload the app and record again.${nitro}`);
   }
   let raw;
   try {
@@ -143,6 +149,19 @@ export function traceryToCpuProfile(raw, { bundleUrl = '' } = {}) {
   }
   if (samples.length === 0) {
     throw new Error('The app returned a profile whose samples carry no usable stack frame ids.');
+  }
+
+  // A sample whose whole stack is the root is the runtime thread sitting in its event loop (or in native code
+  // outside the VM): no JS ran. The analyzer finds task boundaries and the busy share from `(idle)`, and a root
+  // sample is not one, so a recording that is 80 % waiting read as a single task of "uninterrupted work".
+  if (samples.includes(ROOT_FRAME_ID)) {
+    const idleId = nodes.reduce((max, node) => Math.max(max, node.id), 0) + 1;
+    nodes.push({
+      id: idleId,
+      callFrame: { functionName: IDLE_FUNCTION_NAME, scriptId: '0', url: '', lineNumber: -1, columnNumber: -1 },
+      parent: ROOT_FRAME_ID,
+    });
+    for (let index = 0; index < samples.length; index += 1) if (samples[index] === ROOT_FRAME_ID) samples[index] = idleId;
   }
 
   const startTime = timestamps[0];

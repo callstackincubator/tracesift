@@ -26,8 +26,8 @@ export interface CaptureTarget {
   tabId?: number;
   title: string;
   url: string;
-  platform?: "chrome" | "react-native";
-  /** React Native: the Metro inspector target, its app bundle id and the device it runs on. */
+  platform?: "chrome" | "react-native" | "nitro";
+  /** React Native or NitroUI: the Metro inspector target (NitroUI has none: the profiler link target), its app bundle id and the device it runs on. */
   targetId?: string;
   appId?: string;
   deviceName?: string;

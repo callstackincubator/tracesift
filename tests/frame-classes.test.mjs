@@ -123,3 +123,23 @@ test('a release iOS bundle, main.jsbundle, is a bundle like index.android.bundle
     assert.equal(classifyByRule(frame('PostThread', url), true), 'app', url);
   }
 });
+
+test('an unnamed function in a file a developer can open is their own code', () => {
+  // Release builds inline named helpers into the arrow that calls them, so the
+  // sampled frame is the caller: anonymous, with its source position intact.
+  assert.equal(classifyByRule(frame('', '../../src/screens/ComputeScreen.tsx')), 'app');
+  assert.equal(classifyByRule(frame('(anonymous)', 'src/work.ts')), 'app');
+  assert.equal(classifyByRule(frame('', '/Users/dev/app/src/App.tsx')), 'app');
+  // Dependencies keep their class, and with no readable path it stays residue.
+  assert.equal(classifyByRule(frame('', 'node_modules/lodash/map.js')), 'library');
+  assert.equal(classifyByRule(frame('', 'app:///main.hbc')), 'anonymous');
+  assert.equal(classifyByRule(frame('(anonymous)', 'http://localhost:8081/index.bundle')), 'anonymous');
+  assert.equal(classifyByRule(frame('(anonymous)', '')), 'anonymous');
+});
+
+test('an anonymous frame in a minified bundle is not application source', async () => {
+  const { isLocatedAnonymousFrame } = await import('../src/lib/frame-names.ts');
+  const frame = { functionName: '', scriptId: '1', url: 'https://example.com/main.min.js', lineNumber: 1, columnNumber: 2 };
+  assert.equal(isLocatedAnonymousFrame(frame), false);
+  assert.equal(classifyByRule(frame), 'anonymous');
+});

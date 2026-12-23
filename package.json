@@ -46,6 +46,7 @@
   "workspaces": [
     "packages/cli",
     "packages/explore",
-    "packages/profiler"
+    "packages/profiler",
+    "packages/profiler-nitro"
   ]
 }

@@ -87,7 +87,7 @@ export async function metroTargets(origin, { signal } = {}) {
     if (response.ok) body = await response.text();
   } catch {
     throw new Error(
-      `No Metro server is listening on ${label}. Start it with \`npx react-native start\` (or \`npx expo start\`), then run this again. Point at another port with --metro.`,
+      `No Metro server is listening on ${label}. Start it with \`npx react-native start\` (or \`npx expo start\`), then run this again. Point at another port with --metro. A NitroUI app has no Metro: record it with --platform nitro.`,
     );
   }
   if (!response.ok) throw notMetro(label);

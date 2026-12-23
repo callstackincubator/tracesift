@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "classes": {
+    "TracesiftProfiler": {
+      "android": {
+        "implementation": {
+          "className": "HybridTracesiftProfiler",
+          "include": "<TracesiftProfiler/HybridTracesiftProfiler.hpp>"
+        },
+        "language": "c++"
+      },
+      "apple": {
+        "implementation": {
+          "className": "HybridTracesiftProfiler",
+          "include": "<TracesiftProfiler/HybridTracesiftProfiler.hpp>"
+        },
+        "language": "c++"
+      }
+    }
+  }
+}

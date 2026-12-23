@@ -27,7 +27,7 @@ import {
 } from "./call-tree.ts";
 // Garbage collection and deoptimisation are charged to the frame that
 // triggered them, so they never appear as culprits in their own right.
-import { ATTRIBUTED_TO_PARENT, isMeaningfulFrame, isTransparentFrame } from "./frame-names.ts";
+import { ATTRIBUTED_TO_PARENT, isLocatedAnonymousFrame, isMeaningfulFrame, isTransparentFrame } from "./frame-names.ts";
 import { effectiveSelfMs, selectCards, type ProfileCard } from "./profile-cards.ts";
 import { formatMs } from "./format.ts";
 import {
@@ -484,6 +484,39 @@ interface BoundaryEntry {
   /** Every node carrying this frame at the boundary, for the scoped culprit pass. */
   nodes: CallTreeNode[];
   best: CallTreeNode;
+  /**
+   * Per occurrence, the subtrees that belong to other entries and must not be counted there: the named features
+   * below an unnamed handler, which are boundaries of their own. Kept apart because a recursive handler is several
+   * occurrences of one key, and an inner occurrence is another's exclusion but its own scope.
+   */
+  excluded: Map<CallTreeNode, CallTreeNode[]>;
+  /** Nodes that were split into "named features below" plus this remainder. */
+  split: Set<CallTreeNode>;
+}
+
+/** One frame the boundary search settled on, and the part of it that is this entry's. */
+interface Found {
+  node: CallTreeNode;
+  totalMs: number;
+  selfMs: number;
+  excluded: CallTreeNode[];
+  split: boolean;
+}
+
+/** A remainder smaller than this is rounding, not a feature. */
+const REMAINDER_MIN_MS = 0.05;
+
+/** Every node of an entry's own: its subtrees, less what other entries claimed. */
+function insideOf(entry: BoundaryEntry): Set<CallTreeNode> {
+  const inside = new Set<CallTreeNode>();
+  for (const node of entry.nodes) {
+    // Each occurrence less its own exclusions, then the union: subtracting after merging would also remove an inner
+    // occurrence's own time when it is what an outer occurrence excluded.
+    const own = new Set(preOrder(node));
+    for (const excluded of entry.excluded.get(node) ?? []) for (const descendant of preOrder(excluded)) own.delete(descendant);
+    for (const descendant of own) inside.add(descendant);
+  }
+  return inside;
 }
 
 /**
@@ -495,13 +528,14 @@ interface BoundaryEntry {
  * walk begins. Whatever it returns is an antichain: the walk stops on a branch
  * the moment it finds one, so no result can be an ancestor of another.
  */
-function firstNamedBelow(starts: readonly CallTreeNode[], classes: FrameClassTable): CallTreeNode[] {
-  const found: CallTreeNode[] = [];
+function firstNamedBelow(starts: readonly CallTreeNode[], classes: FrameClassTable): Found[] {
+  const found: Found[] = [];
   const stack = [...starts];
   while (stack.length > 0) {
     const node = stack.pop()!;
     if (DRAWABLE.has(classes.classOf(node.frame)) && isMeaningfulFrame(node.frame)) {
-      found.push(node);
+      if (isLocatedAnonymousFrame(node.frame)) found.push(...locatedAnonymousEntries(node, classes));
+      else found.push({ node, totalMs: node.totalMs, selfMs: effectiveSelfMs(node), excluded: [], split: false });
       continue;
     }
     stack.push(...node.children);
@@ -510,22 +544,67 @@ function firstNamedBelow(starts: readonly CallTreeNode[], classes: FrameClassTab
 }
 
 /**
+ * An unnamed function in the reader's own file: a handler or callback, which
+ * release builds produce wherever Hermes inlined a named helper into it.
+ *
+ * Named frames stay the boundaries whenever they exist, so the walk descends
+ * through it first. What it returns keeps the antichain property:
+ * - nothing named below: the handler is the feature, whole;
+ * - named features below: those, unchanged, plus one entry for the handler
+ *   holding only what they did not claim — its own time and any branch with no
+ *   named frame. That entry carries the claimed subtrees in `excluded`, so its
+ *   culprits and nested bands are measured without them.
+ * The parts sum to the handler's inclusive time and none is an ancestor of
+ * another, so nothing is counted twice and nothing is left to "never entered
+ * your code".
+ */
+function locatedAnonymousEntries(node: CallTreeNode, classes: FrameClassTable): Found[] {
+  const below = firstNamedBelow(node.children, classes);
+  if (below.length === 0) {
+    return [{ node, totalMs: node.totalMs, selfMs: effectiveSelfMs(node), excluded: [], split: false }];
+  }
+  const remainder = node.totalMs - below.reduce((sum, entry) => sum + entry.totalMs, 0);
+  if (remainder < REMAINDER_MIN_MS) return below;
+  return [
+    ...below,
+    {
+      node,
+      totalMs: remainder,
+      selfMs: Math.min(effectiveSelfMs(node), remainder),
+      excluded: below.map((entry) => entry.node),
+      split: true,
+    },
+  ];
+}
+
+/**
  * Merged by frame identity, because one component reached from three places is
  * one finding carrying all three. The antichain property survives the merge:
  * none of the nodes behind an entry is an ancestor of another, so their
  * inclusive times still do not overlap.
  */
-function mergeEntries(found: readonly CallTreeNode[]): BoundaryEntry[] {
+function mergeEntries(found: readonly Found[]): BoundaryEntry[] {
   const merged = new Map<string, BoundaryEntry>();
-  for (const node of found) {
+  for (const item of found) {
+    const { node } = item;
     const entry = merged.get(node.key);
     if (!entry) {
-      merged.set(node.key, { key: node.key, totalMs: node.totalMs, selfMs: effectiveSelfMs(node), nodes: [node], best: node });
+      merged.set(node.key, {
+        key: node.key,
+        totalMs: item.totalMs,
+        selfMs: item.selfMs,
+        nodes: [node],
+        best: node,
+        excluded: new Map(item.excluded.length > 0 ? [[node, [...item.excluded]]] : []),
+        split: new Set(item.split ? [node] : []),
+      });
       continue;
     }
-    entry.totalMs += node.totalMs;
-    entry.selfMs += effectiveSelfMs(node);
+    entry.totalMs += item.totalMs;
+    entry.selfMs += item.selfMs;
     entry.nodes.push(node);
+    if (item.excluded.length > 0) entry.excluded.set(node, [...(entry.excluded.get(node) ?? []), ...item.excluded]);
+    if (item.split) entry.split.add(node);
     if (compareByWeight(node, entry.best) < 0) entry.best = node;
   }
 
@@ -539,10 +618,18 @@ function boundaryEntries(root: CallTreeNode, classes: FrameClassTable): Boundary
 function boundaryFrame(
   entry: BoundaryEntry,
   shapes: Map<string, InvocationShape>,
+  sampleNodes: readonly (CallTreeNode | null)[],
+  weights: readonly number[],
   culprits: BoundaryCulprit[],
   inside: NestedFrame[],
 ): BoundaryFrame {
-  const shape = shapes.get(entry.key);
+  // A split handler's total leaves out its named children, so the task-wide count and longest call, which include
+  // them, would contradict it: counted from the samples the entry owns instead.
+  let shape = shapes.get(entry.key);
+  if (entry.split.size > 0) {
+    const owned = insideOf(entry);
+    shape = invocationShapes(sampleNodes.map((node) => (node && owned.has(node) ? node : null)), weights, (node) => node.key).get(entry.key);
+  }
   const totalMs = round1(entry.totalMs);
   const invocations = shape?.invocations ?? 1;
   const longestCallMs = round1(shape?.longestCallMs ?? entry.totalMs);
@@ -581,8 +668,7 @@ function boundaryCulprits(
   weights: readonly number[],
   classes: FrameClassTable,
 ): BoundaryCulprit[] {
-  const inside = new Set<CallTreeNode>();
-  for (const node of entry.nodes) for (const descendant of preOrder(node)) inside.add(descendant);
+  const inside = insideOf(entry);
   const scopedShapes = invocationShapes(
     sampleNodes.map((node) => (node && inside.has(node) ? node : null)),
     weights,
@@ -650,7 +736,7 @@ function nestedFrames(
   weights: readonly number[],
   classes: FrameClassTable,
 ): NestedFrame[] {
-  const bands = mergeEntries(firstNamedBelow(entry.nodes.flatMap((node) => node.children), classes));
+  const bands = mergeEntries(firstNamedBelow(entry.nodes.filter((node) => !entry.split.has(node)).flatMap((node) => node.children), classes));
   const floorMs = Math.max(NESTED_MIN_MS, NESTED_MIN_SHARE * entry.totalMs);
   const shown = bands.filter((band) => band.totalMs >= floorMs).slice(0, MAX_NESTED_FRAMES);
   if (shown.length === 0) return [];
@@ -665,8 +751,7 @@ function nestedFrames(
   // figure. The inclusive total comes from the band rather than the shape,
   // because a frame reached twice inside one boundary would otherwise be
   // counted once by the antichain and twice by the shape table.
-  const inside = new Set<CallTreeNode>();
-  for (const node of entry.nodes) for (const descendant of preOrder(node)) inside.add(descendant);
+  const inside = insideOf(entry);
   const scopedShapes = invocationShapes(
     sampleNodes.map((node) => (node && inside.has(node) ? node : null)),
     weights,
@@ -1028,6 +1113,7 @@ export function shapelineFor(card: Pick<TaskCard,
   // this row — the contribution chart below draws it as its own slice, so the
   // card still reports it, and the heading gets to be about code the reader can
   // open instead of spending its words on code they cannot.
+  const dominant = card.culprits[0];
   const codeMs = Math.max(0, taskMs - card.outsideBoundariesMs);
   if (codeMs <= 0) return "no code of your own ran in this block";
 
@@ -1036,7 +1122,12 @@ export function shapelineFor(card: Pick<TaskCard,
   // readings that print a percentage for it to qualify.
   const scope = codeMs / taskMs < SCOPE_IMPLICIT_SHARE ? `${formatMs(codeMs)} in your code · ` : "";
 
-  const dominant = card.culprits[0];
+  // A culprit with more self time than reached any boundary frame is at least
+  // partly outside the reader's code, so a share of "your code" would be false.
+  // It is named for what it is instead, with no percentage.
+  if (dominant && dominant.selfMs > codeMs) {
+    return `${formatMs(dominant.selfMs)} of its own time in ${dominant.name}, outside your own code`;
+  }
   if (dominant && dominant.selfMs / codeMs >= DOMINANT_SELF_SHARE) {
     const share = `${scope}${pct(dominant.selfMs)}% in ${dominant.name}`;
     return dominant.invocations > 1
@@ -1112,6 +1203,8 @@ function buildCard(
     boundaryFrame(
       entry,
       shapes,
+      tree.sampleNodes ?? [],
+      weights,
       boundaryCulprits(entry, tree.sampleNodes ?? [], weights, classes),
       nestedFrames(entry, tree.sampleNodes ?? [], weights, classes),
     ),

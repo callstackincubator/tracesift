@@ -120,3 +120,62 @@ function androidNote(state, emulator) {
   if (state !== 'device') return state;
   return emulator ? 'emulator' : 'USB';
 }
+
+/** The ABIs a NitroUI build can target, as `nitro-ui android --abi` names them. */
+export const NITRO_ANDROID_ABIS = ['arm64-v8a', 'x86_64'];
+
+/** The ABI to build for a device: what it reports in `ro.product.cpu.abi`, when NitroUI supports it. */
+export async function deviceNitroAbi(serial, execCapture = capture) {
+  const adb = await resolveAdb();
+  const abi = (await execCapture(adb, ['-s', serial, 'shell', 'getprop', 'ro.product.cpu.abi'])).trim();
+  if (!NITRO_ANDROID_ABIS.includes(abi)) {
+    throw new Error(`${serial} reports the ABI "${abi || 'unknown'}", and NitroUI builds only ${NITRO_ANDROID_ABIS.join(' and ')}.`);
+  }
+  return abi;
+}
+
+/** `adb reverse` for one device, so the app's 127.0.0.1 reaches this machine. Idempotent. */
+export async function reverseAdbPort(serial, port, exec = capture) {
+  await exec(await resolveAdb(), ['-s', serial, 'reverse', `tcp:${port}`, `tcp:${port}`]);
+}
+
+/** Reverse the profiler port on every ready Android device (or only `device`), skipping the ones that refuse.
+ * Returns the serials it reversed. */
+export async function reverseAndroidDevices(port, { device, execCapture = capture, listDevices = listAndroidDevices } = {}) {
+  const ready = (await listDevices(execCapture)).filter((entry) => (entry.note === 'emulator' || entry.note === 'USB') && (!device || entry.id === device));
+  const reversed = [];
+  for (const entry of ready) {
+    try {
+      await reverseAdbPort(entry.id, port, execCapture);
+      reversed.push(entry.id);
+    } catch {
+      // A device that went offline between the listing and now has nothing to record.
+    }
+  }
+  return reversed;
+}
+
+/**
+ * Give the profiler port to one Android device: reverse it there and take it back from every other device. Every
+ * device's app reaches this machine as the same loopback connection, so this is the only way to know which device
+ * an app that dials in is on. False when `serial` is not an attached Android device; throws when it is attached but
+ * cannot be reached.
+ */
+export async function reserveAndroidDevice(port, serial, { execCapture = capture, listDevices = listAndroidDevices } = {}) {
+  const devices = await listDevices(execCapture);
+  const entry = devices.find((candidate) => candidate.id === serial);
+  if (!entry) return false;
+  if (entry.note !== 'emulator' && entry.note !== 'USB') throw new Error(`${serial} is not ready: ${entry.note}.`);
+  try {
+    await reverseAdbPort(serial, port, execCapture);
+  } catch (error) {
+    throw new Error(`adb reverse tcp:${port} tcp:${port} failed on ${serial}: ${error?.message ?? error}`);
+  }
+  const adb = await resolveAdb();
+  for (const other of devices) {
+    if (other.id === serial || (other.note !== 'emulator' && other.note !== 'USB')) continue;
+    // Fails when the device has no such reverse, which is the state we want.
+    await execCapture(adb, ['-s', other.id, 'reverse', '--remove', `tcp:${port}`]).catch(() => undefined);
+  }
+  return true;
+}

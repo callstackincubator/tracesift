@@ -225,3 +225,123 @@ test('an iOS capture never takes the Android map that sits beside it on disk', a
   const android = await loadReleaseSourceMap({ bundleUrl: 'index.android.bundle', platform: 'android', cwd: directory });
   assert.match(android.retained[0].sourceMapUrl, /index\.android\.bundle\.map$/);
 });
+
+test('a NitroUI capture takes the map built for its own platform', async (t) => {
+  const directory = await temporaryDirectory(t);
+  const androidDir = join(directory, '.nitro/android/runtime-build/generated/nitroUI/sourcemaps/release');
+  await mkdir(androidDir, { recursive: true });
+  await mkdir(join(directory, '.nitro/tracesift/ios'), { recursive: true });
+  await mkdir(join(directory, '.nitro/tracesift/android'), { recursive: true });
+  const androidMap = JSON.stringify({ version: 3, sources: ['android.ts'], names: [], mappings: '' });
+  const iosMap = JSON.stringify({ version: 3, sources: ['ios.ts'], names: [], mappings: '' });
+  await writeFile(join(androidDir, 'main.hbc.map'), androidMap);
+  await writeFile(join(directory, '.nitro/tracesift/ios/main.hbc.map'), iosMap);
+
+  const android = await loadReleaseSourceMap({ bundleUrl: 'main.js', platform: 'android', framework: 'nitro', cwd: directory });
+  assert.deepEqual(android.retained[0].sourceMap.sources, ['android.ts']);
+  const ios = await loadReleaseSourceMap({ bundleUrl: 'app:///main.hbc', platform: 'ios', framework: 'nitro', cwd: directory });
+  assert.deepEqual(ios.retained[0].sourceMap.sources, ['ios.ts']);
+
+  // Android falls back to its own retained copy when Gradle's output is gone, never to the iOS one.
+  await rm(join(androidDir, 'main.hbc.map'));
+  const noGradle = await loadReleaseSourceMap({ bundleUrl: 'main.js', platform: 'android', framework: 'nitro', cwd: directory });
+  assert.deepEqual(noGradle.retained, []);
+  assert.match(noGradle.warnings.join('\n'), /no source map was found/);
+  await writeFile(join(directory, '.nitro/tracesift/android/main.hbc.map'), androidMap);
+  const copy = await loadReleaseSourceMap({ bundleUrl: 'main.js', platform: 'android', framework: 'nitro', cwd: directory });
+  assert.deepEqual(copy.retained[0].sourceMap.sources, ['android.ts']);
+
+  // An iOS recording with no iOS map gets none, rather than the Android copy.
+  await rm(join(directory, '.nitro/tracesift/ios/main.hbc.map'));
+  const stale = await loadReleaseSourceMap({ bundleUrl: 'app:///main.hbc', platform: 'ios', framework: 'nitro', cwd: directory });
+  assert.deepEqual(stale.retained, []);
+  assert.match(stale.warnings.join('\n'), /no source map was found/);
+});
+
+const NITRO_HELLO = { type: 'hello', app: 'com.example.nitro', platform: 'ios', bundle: 'app:///main.hbc', framework: 'nitro', device: 'iPhone 17 Pro' };
+
+test('a NitroUI app is recorded as a NitroUI target and its map is read from --source-map', async (t) => {
+  const home = await temporaryDirectory(t);
+  const mapPath = join(home, 'main.hbc.map');
+  await writeFile(mapPath, JSON.stringify({
+    version: 3, sources: ['../src/App.tsx'], names: [], mappings: 'AAAA', sourcesContent: ['secret'],
+  }));
+  const { result } = await record(t, home, { hello: NITRO_HELLO, platform: 'nitro', sourceMaps: true, sourceMapPath: mapPath });
+
+  const document = await readExport(result.path);
+  const { target, sourceMaps } = document.metadata.traceSift;
+  assert.equal(target.platform, 'nitro');
+  assert.equal(target.appId, 'com.example.nitro');
+  assert.match(target.title, /com\.example\.nitro \(iOS/);
+  const retained = document.metadata.sourceMaps ?? sourceMaps;
+  assert.equal(retained.length, 1);
+  assert.equal(retained[0].url, 'app:///main.hbc');
+  assert.equal(retained[0].sourceMap.sourcesContent, undefined);
+});
+
+test('a hello that says nitro wins over the platform asked for', async (t) => {
+  const home = await temporaryDirectory(t);
+  const { result } = await record(t, home, { hello: NITRO_HELLO, platform: 'rn' });
+  assert.equal((await readExport(result.path)).metadata.traceSift.target.platform, 'nitro');
+});
+
+test('a NitroUI build without a map says what is missing, and an empty dump points at the runtime patch', async (t) => {
+  const missing = await loadReleaseSourceMap({ bundleUrl: 'app:///main.hbc', framework: 'nitro', cwd: await temporaryDirectory(t) });
+  assert.deepEqual(missing.retained, []);
+  assert.match(missing.warnings.join('\n'), /profile build --platform nitro/);
+
+  const home = await temporaryDirectory(t);
+  await assert.rejects(
+    record(t, home, {
+      hello: NITRO_HELLO,
+      onStop: (send, message) => send({ type: 'profile', id: message.id, seq: 0, data: '', last: true }),
+    }),
+    /withEnableSampleProfiling/,
+  );
+});
+
+test('a NitroUI debug build is symbolicated through its dev server and keeps its bundle positions', async (t) => {
+  const { symbolicateNitroDevProfile, isLocalOrigin } = await import('../src/nitro-dev-symbolicate.js');
+  const url = `nitro:///${'a'.repeat(64)}.js`;
+  const profile = {
+    nodes: [
+      { id: 1, callFrame: { functionName: '(root)', url: '', lineNumber: -1, columnNumber: -1 } },
+      { id: 2, callFrame: { functionName: 'App', url, lineNumber: 12, columnNumber: 4 } },
+      { id: 3, callFrame: { functionName: 'App', url, lineNumber: 12, columnNumber: 4 } },
+      { id: 4, callFrame: { functionName: 'gone', url, lineNumber: 99, columnNumber: 0 } },
+      { id: 5, callFrame: { functionName: 'connect', url: 'http://localhost:8081/client.js', lineNumber: 5, columnNumber: 3 } },
+    ],
+  };
+  let posted;
+  const fetchImpl = async (target, init) => {
+    posted = { target: String(target), body: init.body };
+    // The real server leaves a location it has no map for as it was.
+    const message = init.body.split('\n').map((line) => (line.includes(':100:1)') ? line : '    at f (src/App.tsx:20:7)')).join('\n');
+    return { ok: true, json: async () => ({ message }) };
+  };
+  const result = await symbolicateNitroDevProfile(profile, 'http://localhost:8081', { fetchImpl });
+  assert.equal(posted.target, 'http://localhost:8081/symbolicate');
+  assert.equal(posted.body.split('\n').length, 2);
+  assert.equal(result.resolved, 2);
+  assert.deepEqual(result.warnings, []);
+  const app = profile.nodes[1].callFrame;
+  assert.deepEqual([app.url, app.lineNumber, app.columnNumber], ['src/App.tsx', 19, 6]);
+  assert.deepEqual([app.bundleUrl, app.bundleLineNumber, app.bundleColumnNumber], [url, 12, 4]);
+  assert.equal(profile.nodes[3].callFrame.url, url);
+  assert.equal(profile.nodes[4].callFrame.url, 'http://localhost:8081/client.js');
+
+  assert.equal(isLocalOrigin('http://192.168.1.5:8081'), true);
+  assert.equal(isLocalOrigin('http://my-mac.local:8081'), true);
+  assert.equal(isLocalOrigin('http://example.com:8081'), false);
+  assert.equal(isLocalOrigin('https://localhost'), false);
+});
+
+test('an unreachable dev server warns and leaves the frames alone', async () => {
+  const { symbolicateNitroDevProfile } = await import('../src/nitro-dev-symbolicate.js');
+  const url = `nitro:///${'b'.repeat(64)}.js`;
+  const profile = { nodes: [{ id: 2, callFrame: { functionName: 'App', url, lineNumber: 1, columnNumber: 1 } }] };
+  const result = await symbolicateNitroDevProfile(profile, 'http://localhost:8081', { fetchImpl: async () => { throw new Error('connection refused'); } });
+  assert.equal(result.resolved, 0);
+  assert.match(result.warnings[0], /could not symbolicate.*connection refused/);
+  assert.equal(profile.nodes[0].callFrame.url, url);
+});

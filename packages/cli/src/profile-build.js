@@ -20,7 +20,7 @@ export const PROFILE_SUBCOMMANDS = ['build', 'devices'];
 
 /** Which options each `profile` subcommand understands. */
 const PROFILE_OPTIONS = {
-  build: ['platform', 'variant', 'device', 'profiler-port', 'no-install', 'no-launch', 'team'],
+  build: ['platform', 'variant', 'device', 'profiler-port', 'no-install', 'no-launch', 'team', 'os'],
   devices: [],
 };
 
@@ -457,8 +457,12 @@ export function failureDetail(tail) {
 export async function profileBuild(options = {}) {
   const platform = options.platform ?? 'android';
   if (platform === 'ios') return profileBuildIos(options);
+  if (platform === 'nitro' || platform === 'nitro-ui') {
+    const { profileBuildNitro } = await import('./profile-build-nitro.js');
+    return profileBuildNitro({ ...options, exec: options.exec ?? run });
+  }
   if (platform !== 'android') {
-    throw new Error('tracesift profile build supports --platform android or ios.');
+    throw new Error('tracesift profile build supports --platform android or ios (or nitro for a NitroUI app).');
   }
 
   const exec = options.exec ?? run;

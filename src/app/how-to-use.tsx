@@ -103,7 +103,7 @@ export function HowToUseGuide({
             <ScrollArea className="how-to-scroll">
               <ol className="how-to-steps">
                 <GuideStep number={1} title="Capture JavaScript execution">
-                  Use Chrome Performance, the React Native DevTools CPU profiler, or Hermes Profiler.
+                  Use Chrome Performance, the React Native DevTools CPU profiler, Hermes Profiler, or <code>tracesift record</code> for a React Native or NitroUI app.
                 </GuideStep>
                 <GuideStep number={2} title="Add the exported profile">
                   Drop a <code>.json</code> file into the upload area.
