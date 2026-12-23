@@ -9,6 +9,7 @@
  */
 
 import { isFrameworkInternalFrame } from "./framework-frames.ts";
+import { isReadableSourcePath } from "./source-location.ts";
 import type { CdpCallFrame } from "./js-profiler-types.ts";
 
 /**
@@ -162,8 +163,26 @@ export function isTransparentFrame(frame: CdpCallFrame): boolean {
   return TRANSPARENT_NAMES.has(frame.functionName);
 }
 
+/**
+ * An unnamed function that still says where it lives: a handler or callback
+ * whose URL is a source file a developer could open, outside `node_modules`.
+ *
+ * Release builds make these the common case. Hermes inlines small named
+ * functions into the arrow that calls them, so the sampled frame is the
+ * caller, anonymous, with its source position intact. Tier 0 stays right for
+ * a title (`(anonymous)` says nothing) but the frame is still the reader's own
+ * code, and its position is its name.
+ */
+const DEPENDENCY_PATH = /(?:^|[\\/])node_modules[\\/]/;
+
+export function isLocatedAnonymousFrame(frame: CdpCallFrame): boolean {
+  return ANONYMOUS_NAMES.has(frame.functionName)
+    && isReadableSourcePath(frame.url)
+    && !DEPENDENCY_PATH.test(frame.url);
+}
+
 export function isMeaningfulFrame(frame: CdpCallFrame): boolean {
-  return frameNameTier(frame) === 2;
+  return frameNameTier(frame) === 2 || isLocatedAnonymousFrame(frame);
 }
 
 /** The frame's own name when it is meaningful, otherwise nothing. */

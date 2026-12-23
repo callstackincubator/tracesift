@@ -114,7 +114,11 @@ export function classifyByRule(frame: CdpCallFrame, codeSplit = false): FrameCla
   if (VIRTUAL_SCHEME.test(url)) return "native";
   if (isFrameworkInternalFrame(resolved)) return "framework";
   if (DEPENDENCY_URL.test(url) || isVendorChunkUrl(url)) return "library";
-  if (ANONYMOUS_NAMES.has(name)) return "anonymous";
+  // An unnamed function in a file a developer could open is still their own
+  // code. Release builds inline named helpers into the arrow that calls them,
+  // so the sampled frame is the anonymous caller. A bundle-only URL is not a
+  // readable path and stays residue.
+  if (ANONYMOUS_NAMES.has(name)) return isReadableSourcePath(url) ? "app" : "anonymous";
   // No URL means the engine, with one exception: the call wrappers V8 parks at
   // the boundary between native and JavaScript name a real call the product
   // made, not work the engine did on its own account.

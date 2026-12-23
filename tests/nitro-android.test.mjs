@@ -39,8 +39,8 @@ test('the app frame resolves through main.hbc.map to the example app\'s own file
   assert.equal(info.symbolicatedFrameCount, 1);
   const resolved = profile.nodes.find(({ callFrame }) => callFrame.url === '../src/App.tsx');
   assert.ok(resolved, 'no frame in ../src/App.tsx');
-  // An unnamed arrow function in the app, so the classifier calls it anonymous rather than native or framework.
-  assert.equal(classifyByRule(resolved.callFrame), 'anonymous');
+  // An unnamed arrow function in a file the developer can open is their own code, not residue.
+  assert.equal(classifyByRule(resolved.callFrame), 'app');
   // The bytecode position Hermes reported is kept beside the resolved one.
   assert.equal(resolved.callFrame.bundleUrl, BUNDLE);
 });
