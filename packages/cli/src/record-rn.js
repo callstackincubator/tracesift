@@ -65,7 +65,7 @@ export async function runRnAnyRecording(options) {
 }
 
 /** Narrow a NitroUI recording to NitroUI apps and, when `--device` names an Android device, to that device's app. */
-async function selectNitroDevice(options, port, selection) {
+export async function selectNitroDevice(options, port, selection) {
   let android = false;
   if (options.device) {
     // Every Android app reaches this machine as the same loopback connection, so the requested device is told apart
@@ -79,7 +79,7 @@ async function selectNitroDevice(options, port, selection) {
       }
       // Narrow to that device's app, so another NitroUI app dialing in first (an Android one, say) is not recorded.
       // A chosen `release:` target already did.
-      if (!options.targetId?.startsWith(RELEASE_TARGET_PREFIX)) Object.assign(selection, await releaseSelection(`${RELEASE_TARGET_PREFIX}${iosKey}`));
+      if (!options.targetId?.startsWith(RELEASE_TARGET_PREFIX)) Object.assign(selection, await (options.releaseSelection ?? releaseSelection)(`${RELEASE_TARGET_PREFIX}${iosKey}`));
     }
   } else {
     // An Android app reaches this machine through `adb reverse`; the profile build set it up, and a device that

@@ -8,7 +8,7 @@ import { deviceNitroAbi, reserveAndroidDevice, reverseAndroidDevices } from '../
 import { reachableDevServer, symbolicateNitroDevProfile } from '../src/nitro-dev-symbolicate.js';
 import { androidGateProperty, profileBuildNitro, readNitroApk, resolveNitroTarget } from '../src/profile-build-nitro.js';
 import { isAndroidNitroApp, noAppConnectedMessage } from '../src/rn-profiler-link.js';
-import { runRnAnyRecording } from '../src/record-rn.js';
+import { runRnAnyRecording, selectNitroDevice } from '../src/record-rn.js';
 
 const PACKAGE = 'com.margelo.nitroui.example';
 
@@ -268,4 +268,33 @@ test('no Android device means iOS, as before', async () => {
 
 test('the gate property is the package name under debug.tracesift', () => {
   assert.equal(androidGateProperty('com.a.b'), 'debug.tracesift.com.a.b');
+});
+
+test('an iOS --device narrows a NitroUI recording to that device, so another NitroUI app cannot take its place', async () => {
+  const hello = (platform, device) => ({ type: 'hello', app: 'com.example.nitro', platform, framework: 'nitro', device });
+  const loopback = { route: 'loopback' };
+  const asked = [];
+  const options = {
+    device: 'SIM-1',
+    reserveAndroid: async () => false,
+    resolveIosDevice: async () => 'SIM-1',
+    releaseSelection: async (targetId) => {
+      asked.push(targetId);
+      return { usb: false, accept: (app, origin) => origin.route === 'loopback' && app.platform === 'ios' && app.device === 'iPhone 17 Pro' };
+    },
+  };
+  const selection = {};
+  await selectNitroDevice(options, 8089, selection);
+  assert.deepEqual(asked, ['release:SIM-1']);
+  assert.equal(selection.usb, false);
+  assert.equal(selection.accept(hello('ios', 'iPhone 17 Pro'), loopback), true);
+  // An Android NitroUI app, or another simulator's, dialing in first is not the requested device.
+  assert.equal(selection.accept(hello('android', 'Pixel'), loopback), false);
+  assert.equal(selection.accept(hello('ios', 'iPhone 16'), loopback), false);
+
+  // A chosen release target already carries its own filters, so the device does not replace them.
+  const chosen = { accept: () => true };
+  asked.length = 0;
+  await selectNitroDevice({ ...options, targetId: 'release:SIM-1' }, 8089, chosen);
+  assert.deepEqual(asked, []);
 });
