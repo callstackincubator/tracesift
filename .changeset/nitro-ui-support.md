@@ -1,5 +1,6 @@
 ---
 "@callstack/tracesift": minor
+"@callstack/tracesift-explore": minor
 "@callstack/tracesift-profiler-nitro": minor
 ---
 
