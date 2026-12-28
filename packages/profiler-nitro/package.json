@@ -1,7 +1,7 @@
 {
   "name": "@callstack/tracesift-profiler-nitro",
   "version": "0.7.1",
-  "description": "Record a Hermes CPU profile from a NitroUI app, with tracesift",
+  "description": "Record a Hermes CPU profile from a Nitro UI app, with tracesift",
   "license": "MIT",
   "type": "module",
   "module": "src/index.ts",
@@ -30,7 +30,6 @@
   ],
   "keywords": [
     "nitroui",
-    "react-nitro",
     "ios",
     "android",
     "hermes",
