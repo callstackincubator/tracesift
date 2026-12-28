@@ -60,7 +60,7 @@ export async function findNitroEntry(root) {
 
 /** Whether the source already imports or requires the profiler package. */
 export function importsNitroProfiler(source) {
-  const name = NITRO_PROFILER_PACKAGE.replace(/[/.-]/g, '\\$&');
+  const name = NITRO_PROFILER_PACKAGE.replace(/[\\/.-]/g, '\\$&');
   return new RegExp(`(?:\\bfrom\\s*|\\bimport\\s*\\(?\\s*|\\brequire\\s*\\(\\s*)(['"])${name}\\1`).test(source);
 }
 
