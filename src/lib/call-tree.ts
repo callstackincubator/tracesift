@@ -9,7 +9,7 @@
  * that cannot be descended. This module keeps the paths.
  */
 
-import { isTransparentFrame } from "./frame-names.ts";
+import { isLocatedAnonymousFrame, isTransparentFrame } from "./frame-names.ts";
 import { compactLocation } from "./source-location.ts";
 import type { CdpCallFrame, CdpProfile } from "../app/js-profiler/types";
 
@@ -276,7 +276,14 @@ function sortAndIdentify(root: CallTreeNode): void {
 
 /** Display name for a tree row. Unlike a card title, `(anonymous)` is allowed here. */
 export function nodeName(node: CallTreeNode): string {
-  return node.frame.functionName || "(anonymous)";
+  const { frame } = node;
+  // An unnamed function in the reader's own file is labelled by where it is,
+  // `ComputeScreen.tsx:9`, which is the only name it has.
+  if (isLocatedAnonymousFrame(frame)) {
+    const file = frame.url.split(/[\\/]/).pop() ?? frame.url;
+    return frame.lineNumber >= 0 ? `${file}:${frame.lineNumber + 1}` : file;
+  }
+  return frame.functionName || "(anonymous)";
 }
 
 /**

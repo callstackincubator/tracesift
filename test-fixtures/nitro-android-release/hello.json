@@ -1,0 +1,8 @@
+{
+  "type": "hello",
+  "app": "com.margelo.nitroui.example",
+  "platform": "android",
+  "framework": "nitro",
+  "bundle": "main.js",
+  "device": "Google sdk_gphone64_arm64"
+}

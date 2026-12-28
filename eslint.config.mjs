@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // A workspace package's build output: generated, and typed by its source.
     "**/dist/**",
+    // Nitro modules: nitrogen writes these bindings from the .nitro.ts spec.
+    "**/nitrogen/generated/**",
   ]),
 ]);
 

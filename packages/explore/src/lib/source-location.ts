@@ -4,6 +4,14 @@
  * source paths: they must never be presented as one, in prompts or in the UI.
  */
 
+/** Metro bundle URLs may include parameters after a slash instead of a query. */
+const BUNDLE_URL = /\.(?:(?:js)?bundle|min\.js)(?:[?#/]|$)/i;
+
+/** Whether `url` names a bundled artefact (`index.bundle`, `main.min.js`) rather than a source file. */
+export function isBundleUrl(url: string): boolean {
+  return BUNDLE_URL.test(url);
+}
+
 /** `location` may be a bare path or a full `path:line:column` label. */
 export function isReadableSourcePath(location: string): boolean {
   // V8 and Hermes label built-ins `native array.js`, `native date.js` and the

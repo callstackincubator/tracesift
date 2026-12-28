@@ -84,7 +84,7 @@ function safeTarget(target: CaptureTarget): CaptureTarget {
     ...(target.tabId !== undefined ? { tabId: target.tabId } : {}),
     title: cleanText(target.title || "Untitled tab", 300),
     url: cleanText(target.url || "", 4000),
-    ...(target.platform === "chrome" || target.platform === "react-native" ? { platform: target.platform } : {}),
+    ...(target.platform === "chrome" || target.platform === "react-native" || target.platform === "nitro" ? { platform: target.platform } : {}),
     ...(targetId ? { targetId } : {}),
     ...(appId ? { appId } : {}),
     ...(deviceName ? { deviceName } : {}),

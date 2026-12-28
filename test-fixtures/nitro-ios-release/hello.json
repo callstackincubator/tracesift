@@ -1,0 +1,8 @@
+{
+  "app": "com.margelo.NitroUI-Example",
+  "bundle": "app:///main.hbc",
+  "device": "iPhone 17 Pro",
+  "framework": "nitro",
+  "type": "hello",
+  "platform": "ios"
+}

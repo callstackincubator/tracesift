@@ -17,9 +17,9 @@ export async function POST(request: Request): Promise<Response> {
   const target = body.target;
   if (
     !target || typeof target.title !== "string" || typeof target.url !== "string"
-    || (target.platform !== "react-native" && typeof target.tabId !== "number")
+    || (target.platform !== "react-native" && target.platform !== "nitro" && typeof target.tabId !== "number")
   ) {
-    return Response.json({ error: "Choose a Chrome tab or a React Native app to capture." }, { status: 400 });
+    return Response.json({ error: "Choose a Chrome tab, a React Native app or a NitroUI app to capture." }, { status: 400 });
   }
   try {
     const result = await createCapture({
@@ -28,7 +28,7 @@ export async function POST(request: Request): Promise<Response> {
         ...(typeof target.tabId === "number" ? { tabId: target.tabId } : {}),
         title: target.title,
         url: target.url,
-        ...(target.platform === "chrome" || target.platform === "react-native" ? { platform: target.platform } : {}),
+        ...(target.platform === "chrome" || target.platform === "react-native" || target.platform === "nitro" ? { platform: target.platform } : {}),
         ...(typeof target.targetId === "string" ? { targetId: target.targetId } : {}),
         ...(typeof target.appId === "string" ? { appId: target.appId } : {}),
         ...(typeof target.deviceName === "string" ? { deviceName: target.deviceName } : {}),
