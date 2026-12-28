@@ -4,16 +4,15 @@ Record a Hermes CPU profile from a [NitroUI](https://github.com/callstackincubat
 
 NitroUI runs JavaScript on Static Hermes with no React Native and no Chrome DevTools protocol in any build, so neither of tracesift's React Native routes (Metro/CDP, `@callstack/tracesift-profiler`) can reach it. This package is a NitroUI native module that drives Hermes' sampling profiler directly and dials the tracesift CLI over the same in-app TCP link, in debug and release builds alike.
 
-## Requirement: a NitroUI patch (until it lands upstream)
+## Setup: import the module once
 
-NitroUI creates its Hermes runtime without the sampling profiler registered, so Hermes dumps an empty profile. The runtime needs `.withEnableSampleProfiling(true)` in `createHermesRuntime`. The change is kept here as a patch against the react-nitro repository:
+`tracesift profile build --platform nitro` adds this line to the top of the app's entry file (`entry` in `app.json`, default `src/index.tsx`) unless it is there, and prints the file it changed. With `--no-install` it edits nothing and tells you the line. For a debug run from the dev server, add it yourself:
 
-```bash
-cd /path/to/react-nitro
-git apply /path/to/tracesift/packages/profiler-nitro/patches/nitro-ui-runtime-enable-sample-profiling.patch
+```ts
+import '@callstack/tracesift-profiler-nitro'
 ```
 
-It is one line per platform: `JSRuntime.cpp` for iOS and `AndroidRuntime.cpp` for Android. No NitroUI release has either line yet, 0.7.0 included, so apply both hunks. In an app that installs `nitro-ui-runtime` from npm, patch the package itself (for example with `bun patch nitro-ui-runtime`), using the same two hunks with paths relative to the package (`Sources/NitroUIRuntimeCoreCxx/JSRuntime.cpp`, `android/src/main/cpp/AndroidRuntime.cpp`). If only the iOS hunk is applied, Android recordings fail with "returned an empty profile".
+The import runs `TracesiftProfiler.attach()`, which hands the app's JS runtime to the profiler link. If a different runtime attaches later (a reload, an OTA fallback), the next recording uses it; one already running ends on the runtime it registered. A recording registers that runtime with Hermes (`IHermes::registerForProfiling()`) on its own JS thread when it starts and unregisters it when it stops, so only this runtime is sampled. NitroUI needs no patch and no runtime-wide `withEnableSampleProfiling` flag. Without the import, `record start` fails with "The app's JavaScript has not attached the profiler". The runtime must be Hermes.
 
 ## Use it
 
@@ -26,9 +25,9 @@ npx tracesift record start --platform nitro
 npx tracesift record stop
 ```
 
-`profile build --platform nitro` adds this package as a dependency, runs `nitro-ui ios --release --build-only`, keeps the build's `main.hbc.map` at `.nitro/tracesift/<ios|android>/main.hbc.map`, arms the **built app's** Info.plist (your project is unchanged) and installs it. Pass `--device <udid|name>` for a booted simulator or a wired iPhone.
+`profile build --platform nitro` adds this package as a dependency, runs `nitro-ui ios --release --build-only`, keeps the build's `main.hbc.map` at `.nitro/tracesift/<ios|android>/main.hbc.map`, arms the **built app's** Info.plist and installs it. The only change to your project is the one import line above, added to the entry file. Pass `--device <udid|name>` for a booted simulator or a wired iPhone.
 
-The module starts itself at launch through NitroUI's `nitroUI.ios.appInitializer`; there is nothing to import.
+The link starts itself at launch through NitroUI's `nitroUI.ios.appInitializer`; the import above only hands it the runtime.
 
 ## Android
 
@@ -92,13 +91,13 @@ Release frames are reported by Hermes at bytecode positions in `app:///main.hbc`
 
 ## What a profile contains
 
-- Hermes has one sampler per process. Sentry profiling, the react-nitro example's `HermesProfiler` screen or a second link would empty or corrupt the dump.
-- The sampler covers the thread NitroUI's JS runs on: the main thread. Native UI work is not in the profile, same as React Native.
+- Hermes' sampler state is process-wide, but only registered runtimes are sampled and dumped. This link registers one runtime per recording, so an idle background runtime cannot take the dump. Sentry profiling or a second link registering other runtimes would still mix into the dump.
+- The sampler covers the thread the attached runtime runs on. Native UI work is not in the profile, same as React Native.
 - React, the renderer and NitroUI core are compiled to native code with `shermes` in release, so they do not appear as JS frames; time spent in them is attributed to the calling app function or to `[HostFunction] <name>`, a Nitro native call.
 - `[HostFunction] …` and `[Native] …` frames are classified as native.
 
 ## Limits
 
 - iOS simulator, wired iPhone, Android emulator and Android device over USB.
-- NitroUI is pre-1.0 and `nitro-core` ships nightlies. Tested against NitroUI 0.7.0 on `main` with the patch above.
+- NitroUI is pre-1.0 and `nitro-core` ships nightlies. Tested against NitroUI `main`, with no runtime patch.
 - A Debug build run from Xcode without the dev server ships plain `main.js` and no map; it records, but frames cannot be symbolicated.

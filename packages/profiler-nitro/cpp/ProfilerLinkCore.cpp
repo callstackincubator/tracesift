@@ -51,6 +51,9 @@ bool writeLine(int fd, const std::string& json) {
   return writeAll(fd, json + "\n");
 }
 
+constexpr const char* kNotAttached =
+    "The app's JavaScript has not attached the profiler. Import @callstack/tracesift-profiler-nitro in the app's entry file.";
+
 std::string errorLine(long id, const std::string& message) {
   return "{\"type\":\"error\",\"id\":" + std::to_string(id) + ",\"message\":\"" + protocol::jsonEscape(message) + "\"}";
 }
@@ -300,22 +303,36 @@ bool ProfilerLinkCore::handle(const std::string& line, int fd) {
     if (hz < 1 || hz > 10000) hz = kDefaultHz;
     auto* root = hermesRoot();
     if (root == nullptr) return writeLine(fd, errorLine(message.id, "Hermes is not available in this app (JSC is not supported)."));
+    if (sampling_ || registered_) return writeLine(fd, errorLine(message.id, "a profile is already being recorded"));
+    std::string failure;
+    // The recording stays on the runtime that is current now, even if another runtime attaches before it stops.
+    JsExecutor executor = currentExecutor();
+    bool ran = runOn(executor, [&](facebook::jsi::Runtime& runtime) {
+      auto* hermes = facebook::jsi::castInterface<facebook::hermes::IHermes>(&runtime);
+      if (hermes == nullptr) {
+        failure = "The NitroUI runtime is not Hermes, so it cannot be profiled.";
+        return;
+      }
+      // Register this runtime on its own thread, so the sampler targets it alone and the dump finds only it.
+      hermes->registerForProfiling();
+      registered_ = true;
+      root->enableSamplingProfiler(hz);
+      sampling_ = true;
+    });
+    if (registered_) registeredExecutor_ = executor;
+    if (!ran) return writeLine(fd, errorLine(message.id, kNotAttached));
+    if (!failure.empty()) return writeLine(fd, errorLine(message.id, failure));
     log_("sampling started at " + std::to_string(hz) + " Hz");
-    root->enableSamplingProfiler(hz);
-    sampling_ = true;
-    log_("sampling enabled");
   } else if (message.type == "stop") {
     if (!sampling_) return writeLine(fd, errorLine(message.id, "no profile was started"));
-    auto* root = hermesRoot();
-    if (root == nullptr) return writeLine(fd, errorLine(message.id, "Hermes is not available in this app."));
     std::ostringstream stream;
-    log_("dumping the profile");
-    root->dumpSampledTraceToStream(stream);
-    log_("dumped " + std::to_string(stream.str().size()) + " bytes");
-    // Dumping clears Hermes' buffer, so `disable` follows and a profile is collected once.
-    sampling_ = false;
-    root->disableSamplingProfiler();
-    log_("sampling disabled, sending");
+    bool ran = runOn(registeredExecutor_, [&](facebook::jsi::Runtime& runtime) { stopOnJs(runtime, &stream); });
+    if (!ran) {
+      disableSamplerAfterRuntimeLoss();
+      clearRecordingState();
+      return writeLine(fd, errorLine(message.id, "The app's JavaScript runtime went away during the recording (a reload or restart), so the profile was lost."));
+    }
+    log_("dumped " + std::to_string(stream.str().size()) + " bytes, sampling disabled, sending");
     return sendProfile(stream.str(), message.id, fd);
   }
   return true;
@@ -338,9 +355,59 @@ bool ProfilerLinkCore::sendProfile(const std::string& profile, long id, int fd) 
   return true;
 }
 
-void ProfilerLinkCore::stopSamplingIfActive() {
-  if (!sampling_) return;
+JsExecutor ProfilerLinkCore::executor_;
+std::mutex ProfilerLinkCore::executorMutex_;
+
+void ProfilerLinkCore::attachRuntime(JsExecutor executor) {
+  std::lock_guard<std::mutex> lock(executorMutex_);
+  executor_ = std::move(executor);
+}
+
+JsExecutor ProfilerLinkCore::currentExecutor() {
+  std::lock_guard<std::mutex> lock(executorMutex_);
+  return executor_;
+}
+
+bool ProfilerLinkCore::runOn(const JsExecutor& executor, const std::function<void(facebook::jsi::Runtime&)>& work) {
+  return executor && executor(work);
+}
+
+void ProfilerLinkCore::clearRecordingState() {
   sampling_ = false;
+  registered_ = false;
+  registeredExecutor_ = nullptr;
+}
+
+// Runs on the runtime's JS thread. `dump` is null when a dropped connection discards the profile.
+void ProfilerLinkCore::stopOnJs(facebook::jsi::Runtime& runtime, std::ostringstream* dump) {
+  auto* root = hermesRoot();
+  if (root != nullptr) {
+    // Dumping clears Hermes' buffer, so `disable` follows and a profile is collected once.
+    if (dump != nullptr) root->dumpSampledTraceToStream(*dump);
+    root->disableSamplingProfiler();
+  }
+  sampling_ = false;
+  // Hermes aborts when unregistering a runtime that is not registered. This runs only on the runtime that registered
+  // (`registeredExecutor_`), never on one that attached later, and the flag keeps it to once.
+  if (registered_) {
+    if (auto* hermes = facebook::jsi::castInterface<facebook::hermes::IHermes>(&runtime)) hermes->unregisterForProfiling();
+    registered_ = false;
+  }
+}
+
+void ProfilerLinkCore::stopSamplingIfActive() {
+  if (!sampling_ && !registered_) return;
+  // With the registered runtime gone there is nothing left to unregister, but the sampler still has to stop.
+  if (!runOn(registeredExecutor_, [&](facebook::jsi::Runtime& runtime) { stopOnJs(runtime, nullptr); })) {
+    disableSamplerAfterRuntimeLoss();
+  }
+  clearRecordingState();
+}
+
+// The sampler is process-wide, so a runtime that went away mid-recording leaves it running with nothing to sample.
+// Turning it off needs no runtime, so it runs here on the link thread.
+void ProfilerLinkCore::disableSamplerAfterRuntimeLoss() {
+  if (!sampling_) return;
   if (auto* root = hermesRoot()) root->disableSamplingProfiler();
 }
 

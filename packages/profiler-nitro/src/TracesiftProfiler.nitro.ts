@@ -24,6 +24,12 @@ export * from '#nitro/TracesiftProfiler'
 export declare class TracesiftProfiler extends HybridObject {
   public constructor()
 
+  /**
+   * Hands this runtime to the profiler link, so a recording samples only this runtime. Call it once, on the JS thread
+   * of the runtime to profile; importing the package does it for the default runtime.
+   */
+  attach(): void
+
   /** True when this build started the profiler link, that is, profiling is enabled for this app. */
   isLinked(): boolean
 }

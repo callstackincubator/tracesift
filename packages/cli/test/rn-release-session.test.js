@@ -285,7 +285,7 @@ test('a hello that says nitro wins over the platform asked for', async (t) => {
   assert.equal((await readExport(result.path)).metadata.traceSift.target.platform, 'nitro');
 });
 
-test('a NitroUI build without a map says what is missing, and an empty dump points at the runtime patch', async (t) => {
+test('a NitroUI build without a map says what is missing, and an empty dump points at the profiler import', async (t) => {
   const missing = await loadReleaseSourceMap({ bundleUrl: 'app:///main.hbc', framework: 'nitro', cwd: await temporaryDirectory(t) });
   assert.deepEqual(missing.retained, []);
   assert.match(missing.warnings.join('\n'), /profile build --platform nitro/);
@@ -296,7 +296,7 @@ test('a NitroUI build without a map says what is missing, and an empty dump poin
       hello: NITRO_HELLO,
       onStop: (send, message) => send({ type: 'profile', id: message.id, seq: 0, data: '', last: true }),
     }),
-    /withEnableSampleProfiling/,
+    /import @callstack\/tracesift-profiler-nitro/,
   );
 });
 

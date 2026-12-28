@@ -25,6 +25,7 @@ namespace margelo::nitro::tracesift {
 
   const std::shared_ptr<const HybridClass>& HybridTracesiftProfilerSpec::Class::get() {
     static const auto hybridClass = HybridClass::create<Class>([](HybridClass& clazz) {
+      clazz.registerHybridMethod("attach", &HybridTracesiftProfilerSpec::attach);
       clazz.registerHybridMethod("isLinked", &HybridTracesiftProfilerSpec::isLinked);
       clazz.registerHybridConstructor(&HybridTracesiftProfilerSpecBindings::constructor);
     });

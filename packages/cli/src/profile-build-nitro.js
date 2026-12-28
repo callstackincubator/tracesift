@@ -2,7 +2,7 @@
 // iPhone, or an Android emulator or device. NitroUI builds through `nitro-ui ios` or `nitro-ui android`, which are
 // asked only to build; the app is then armed, installed and launched here, the way profile-build.js does it for
 // React Native.
-import { access, copyFile, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { access, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
@@ -15,6 +15,9 @@ import {
 import { DEFAULT_PROFILER_PORT } from './rn-profiler-link.js';
 
 export const NITRO_PROFILER_PACKAGE = '@callstack/tracesift-profiler-nitro';
+/** The one line the app's entry file needs; importing the package hands the app's JS runtime to the profiler. */
+export const NITRO_IMPORT_LINE = `import '${NITRO_PROFILER_PACKAGE}'`;
+const ENTRY_EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js'];
 /** Where the built app's source map is kept, under the app root. `.nitro/` is NitroUI's own, git-ignored output. */
 // One copy per platform: Hermes positions differ between them, so a shared path would let one build's map be
 // attached to the other platform's recording.
@@ -31,6 +34,56 @@ export function androidGateProperty(applicationId) {
 
 async function exists(path) {
   try { await access(path, constants.F_OK); return true; } catch { return false; }
+}
+
+/** The app's JS entry file, the way nitro-ui finds it: `entry` in app.json, `src/index.tsx` when absent. A configured
+ * entry may leave out its extension. Without `entry`, the other extensions and the app root are tried too. Null when
+ * nothing is there. */
+export async function findNitroEntry(root) {
+  let configured;
+  try {
+    const entry = JSON.parse(await readFile(join(root, 'app.json'), 'utf8')).entry;
+    if (typeof entry === 'string' && entry !== '') configured = entry;
+  } catch { /* an unreadable app.json is reported by nitro-ui; fall back to the default */ }
+  const bases = configured ? [configured] : ['src/index', 'index'];
+  for (const base of bases) {
+    const candidates = ENTRY_EXTENSIONS.some((extension) => base.endsWith(extension))
+      ? [base]
+      : [base, ...ENTRY_EXTENSIONS.map((extension) => base + extension)];
+    for (const candidate of candidates) {
+      const path = resolve(root, candidate);
+      try { if ((await stat(path)).isFile()) return path; } catch { /* try the next */ }
+    }
+  }
+  return null;
+}
+
+/** Whether the source already imports or requires the profiler package. */
+export function importsNitroProfiler(source) {
+  const name = NITRO_PROFILER_PACKAGE.replace(/[/.-]/g, '\\$&');
+  return new RegExp(`(?:\\bfrom\\s*|\\bimport\\s*\\(?\\s*|\\brequire\\s*\\(\\s*)(['"])${name}\\1`).test(source);
+}
+
+/** The source with the profiler import on its own first line, after a shebang if there is one. The file's line
+ * endings and every other byte stay as they were. */
+export function withNitroProfilerImport(source) {
+  const newline = source.includes('\r\n') ? '\r\n' : '\n';
+  const shebang = source.match(/^#![^\r\n]*(?:\r\n|\n|$)/)?.[0] ?? '';
+  const rest = source.slice(shebang.length);
+  const lead = shebang !== '' && !/[\r\n]$/.test(shebang) ? newline : '';
+  return `${shebang}${lead}${NITRO_IMPORT_LINE}${newline}${rest}`;
+}
+
+/** Add the profiler import to the app's entry file unless it is there. Returns the file and whether it changed. */
+export async function ensureNitroProfilerImport(root) {
+  const file = await findNitroEntry(root);
+  if (!file) {
+    throw new Error(`Found no JS entry file for the app in ${root} (app.json \`entry\`, default src/index.tsx). Add \`${NITRO_IMPORT_LINE}\` at the top of it, then run this again.`);
+  }
+  const source = await readFile(file, 'utf8');
+  if (importsNitroProfiler(source)) return { file, changed: false };
+  await writeFile(file, withNitroProfilerImport(source));
+  return { file, changed: true };
 }
 
 /** The argv that adds the profiler as a dependency. It is a runtime dependency, not a dev one: NitroUI links only the
@@ -155,7 +208,7 @@ async function profileBuildAndroid({ options, root, cli, serial, port, exec, exe
   const property = androidGateProperty(applicationId);
   await exec(adb, [...device, 'shell', 'setprop', property, '1']);
   await exec(adb, [...device, 'shell', 'setprop', `${property}.port`, port === DEFAULT_PROFILER_PORT ? '""' : String(port)]);
-  console.log(`Armed ${property} on the device; your project is unchanged. It lasts until the device reboots.`);
+  console.log(`Armed ${property} on the device. It lasts until the device reboots.`);
 
   // Without this the app's localhost is the device's own, and it dials into nothing.
   await reverseAdbPort(serial, port, exec);
@@ -210,9 +263,25 @@ export async function profileBuildNitro(options) {
     await exec(manager, nitroInstallArgs(manager), { cwd: root });
   }
 
+  // The one edit to the project: the import hands the app's JS runtime to the profiler. Not made with --no-install.
+  let entry;
+  if (options.install === false) {
+    const file = await findNitroEntry(root);
+    const present = file ? importsNitroProfiler(await readFile(file, 'utf8')) : false;
+    entry = { file, changed: false };
+    if (!present) {
+      console.log(`--no-install: not editing your source. Add \`${NITRO_IMPORT_LINE}\` at the top of ${file ?? "the app's entry file (app.json `entry`, default src/index.tsx)"}, or the profiler cannot attach.`);
+    }
+  } else {
+    entry = await ensureNitroProfilerImport(root);
+    console.log(entry.changed
+      ? `Added \`${NITRO_IMPORT_LINE}\` to ${entry.file}.`
+      : `${entry.file} already imports ${NITRO_PROFILER_PACKAGE}.`);
+  }
+
   const target = await resolveNitroTarget(options, execCapture);
   if (target.os === 'android') {
-    return profileBuildAndroid({ options, root, cli, serial: target.serial, port, exec, execCapture });
+    return { ...await profileBuildAndroid({ options, root, cli, serial: target.serial, port, exec, execCapture }), entryFile: entry.file, entryChanged: entry.changed };
   }
 
   // The target decides the sdk and the destination: the booted simulator unless a device is named.
@@ -269,7 +338,7 @@ export async function profileBuildNitro(options) {
   } else {
     await exec('codesign', ['--force', '--sign', '-', '--preserve-metadata=entitlements', appPath]);
   }
-  console.log(`Armed ${PROFILER_PLIST_KEY} in the built app only; your project is unchanged.`);
+  console.log(`Armed ${PROFILER_PLIST_KEY} in the built app only, not in your project.`);
 
   console.log(`Installing ${bundleId}.`);
   if (physical) {
@@ -289,5 +358,5 @@ export async function profileBuildNitro(options) {
   console.log('');
   console.log('Ready. Record it with:');
   console.log(`  tracesift record start --platform nitro${portFlag(port)}`);
-  return { applicationId: bundleId, appPath, sourceMap, staleMap: Boolean(stale), port, target: physical ? 'device' : 'simulator' };
+  return { applicationId: bundleId, appPath, sourceMap, staleMap: Boolean(stale), port, target: physical ? 'device' : 'simulator', entryFile: entry.file, entryChanged: entry.changed };
 }

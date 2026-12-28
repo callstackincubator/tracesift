@@ -6,9 +6,18 @@
 // to `serve`.
 
 #include <functional>
+#include <mutex>
+#include <sstream>
 #include <string>
 
+namespace facebook::jsi {
+class Runtime;
+}
+
 namespace tracesift {
+
+/// Runs a function on a JS runtime's own thread and waits for it. False when the runtime is gone.
+using JsExecutor = std::function<bool(const std::function<void(facebook::jsi::Runtime&)>&)>;
 
 /// What the hello message names. Evaluated for each connection, because the bundle and dev server are looked up
 /// at run time.
@@ -32,6 +41,12 @@ public:
   /// Speak the protocol on a connected socket until it closes. Does not close it.
   void serve(int fd);
 
+  /// Tell the link which runtime to profile. Called by the app's JS (through the TracesiftProfiler hybrid object) on
+  /// that runtime's thread; the last caller wins for the next recording. A recording already running stays on the runtime
+  /// that registered with Hermes, which is also the one it unregisters. Hermes' `registerForProfiling` binds the sampler to the calling
+  /// thread, so recordings start and stop through this executor instead of on the link thread.
+  static void attachRuntime(JsExecutor executor);
+
   /// Stop a sampler a dropped connection left running. Safe to call when none is.
   void stopSamplingIfActive();
 
@@ -46,6 +61,19 @@ private:
   std::function<void(const std::string&)> log_;
   // Only touched from the link thread.
   bool sampling_ = false;
+  // Whether the attached runtime is registered with Hermes' sampler. Unregistering one that is not is a fatal
+  // error in Hermes, so this gates every unregister.
+  bool registered_ = false;
+  // The runtime `registered_` refers to; stop and cleanup run on it, whatever attached since.
+  JsExecutor registeredExecutor_;
+
+  static std::mutex executorMutex_;
+  static JsExecutor executor_;
+  static JsExecutor currentExecutor();
+  static bool runOn(const JsExecutor& executor, const std::function<void(facebook::jsi::Runtime&)>& work);
+  void clearRecordingState();
+  void disableSamplerAfterRuntimeLoss();
+  void stopOnJs(facebook::jsi::Runtime& runtime, std::ostringstream* dump);
 
   bool handle(const std::string& line, int fd);
   bool sendProfile(const std::string& profile, long id, int fd);

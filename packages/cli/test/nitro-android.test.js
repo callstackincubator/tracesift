@@ -122,6 +122,8 @@ async function fixtureApp(t, { elements } = {}) {
   await writeFile(join(root, 'node_modules', '.bin', 'nitro-ui'), '');
   await writeFile(join(root, 'package.json'), '{}');
   await writeFile(join(root, 'app.json'), '{}');
+  await mkdir(join(root, 'src'), { recursive: true });
+  await writeFile(join(root, 'src', 'index.tsx'), "import '@callstack/tracesift-profiler-nitro'\n");
   const apks = join(root, '.nitro', 'android', 'apks');
   await mkdir(apks, { recursive: true });
   await writeFile(join(apks, 'release.json'), JSON.stringify({

@@ -19,7 +19,7 @@ export function parseTraceryProfile(text, { framework } = {}) {
   const trimmed = typeof text === 'string' ? text.trim() : '';
   if (trimmed === '') {
     const nitro = framework === 'nitro'
-      ? ' NitroUI creates its Hermes runtime without the sampler unless react-nitro enables sample profiling (`.withEnableSampleProfiling(true)` in createHermesRuntime); see the README of @callstack/tracesift-profiler-nitro.'
+      ? ' The NitroUI app must import @callstack/tracesift-profiler-nitro so the profiler can register that runtime with Hermes; see the README of that package.'
       : '';
     throw new Error(`The app returned an empty profile. Hermes writes nothing when no runtime has the sampling profiler registered — reload the app and record again.${nitro}`);
   }

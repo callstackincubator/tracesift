@@ -47,6 +47,7 @@ namespace margelo::nitro::tracesift {
 
     public:
       // Methods
+      virtual void attach() = 0;
       virtual bool isLinked() = 0;
 
     protected:
